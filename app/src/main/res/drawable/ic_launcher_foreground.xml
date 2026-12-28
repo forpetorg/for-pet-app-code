@@ -1,0 +1,20 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- forpet Ribbon face mark: interlocking S-C-P (Sohan, Sri Charan & Prem) -->
+    <group
+        android:scaleX="0.96"
+        android:scaleY="0.96"
+        android:translateX="23.28"
+        android:translateY="25.2">
+        <path
+            android:pathData="M33,43C12,60 -4,33 9,12Q12,5 22,15C31,25 43,13 51,11C62,8 62,41 51,48C43,54 27,52 28,40S50,34 34,43M23,22C12,29 26,33 17,38M46,21Q36,24 44,30"
+            android:strokeWidth="5"
+            android:strokeColor="#FCFAF5"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:fillColor="#00000000" />
+    </group>
+</vector>

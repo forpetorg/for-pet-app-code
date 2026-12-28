@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:tint="#FFFFFF">
+    <!-- Monochrome Ribbon face (S-C-P) notification small icon for Android 8+ -->
+    <group
+        android:scaleX="0.33"
+        android:scaleY="0.33"
+        android:translateX="1.44"
+        android:translateY="2.1">
+        <path
+            android:pathData="M33,43C12,60 -4,33 9,12Q12,5 22,15C31,25 43,13 51,11C62,8 62,41 51,48C43,54 27,52 28,40S50,34 34,43M23,22C12,29 26,33 17,38M46,21Q36,24 44,30"
+            android:strokeWidth="5.5"
+            android:strokeColor="#FFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:fillColor="#00000000" />
+    </group>
+</vector>

@@ -1,0 +1,44 @@
+{
+  "parameters": {
+    "min_version_code": {
+      "defaultValue": { "value": "1" },
+      "description": "Minimum supported Android versionCode. Users below this see a blocking Update required screen.",
+      "valueType": "NUMBER"
+    },
+    "latest_version_code": {
+      "defaultValue": { "value": "1" },
+      "description": "Latest published Android versionCode. Users below this see a dismissible update banner.",
+      "valueType": "NUMBER"
+    },
+    "latest_version_name": {
+      "defaultValue": { "value": "1.0.0" },
+      "description": "Display version name shown in update prompts.",
+      "valueType": "STRING"
+    },
+    "update_message": {
+      "defaultValue": { "value": "" },
+      "description": "Optional custom message shown in the update prompt or banner.",
+      "valueType": "STRING"
+    },
+    "maintenance_mode": {
+      "defaultValue": { "value": "false" },
+      "description": "Set to true to show a blocking maintenance screen to all users.",
+      "valueType": "BOOLEAN"
+    },
+    "maintenance_message": {
+      "defaultValue": { "value": "forpet is under quick maintenance. Please check back in a few minutes." },
+      "description": "Message shown on the maintenance screen.",
+      "valueType": "STRING"
+    },
+    "announcement_text": {
+      "defaultValue": { "value": "" },
+      "description": "Optional live banner text shown at the top of the app.",
+      "valueType": "STRING"
+    },
+    "booking_enabled": {
+      "defaultValue": { "value": "true" },
+      "description": "Kill-switch to temporarily pause new booking requests.",
+      "valueType": "BOOLEAN"
+    }
+  }
+}

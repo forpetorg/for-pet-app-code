@@ -1,0 +1,1139 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (forpet marketplace)
+// ===============================================================
+//
+// Collection: users/{uid}
+// Document ID: Firebase Auth UID
+// Access: Strictly owner-only (protects PII such as phone & email)
+// Fields:
+//   - name: string (required, 1..80 chars)
+//   - phone: string (required, 0..24 chars)
+//   - email: string (required, 0..160 chars; empty or valid email;
+//       cannot be spoofed to differ from request.auth.token.email when present)
+//   - profileComplete: bool (required)
+//   - loyaltyPoints: int >= 0 && <= 100000000 (optional, server-managed;
+//       disallowed on client create; immutable on client update;
+//       incremented server-side by backend Admin SDK)
+//   - createdAt: timestamp (required on create, optional & immutable on update)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: users/{uid}/pets/{petId}
+// Document ID: Client-generated or auto ID
+// Access: Strictly owner-only
+// Fields:
+//   - name: string (required, 1..60 chars)
+//   - type: string (required, 1..30 chars)
+//   - breed: string (required, 0..60 chars)
+//   - age: string (required, 0..30 chars)
+//   - notes: string (required, 0..400 chars)
+//   - weightKg: number (0..200) or string (0..20 chars) (optional)
+//   - allergies: string (optional, 0..200 chars)
+//   - microchipNumber: string (optional, 0..64 chars)
+//   - behaviorTags: list of strings (optional, max 6 items, each 1..40 chars)
+//   - emergencyVetName: string (optional, 0..80 chars)
+//   - emergencyVetPhone: string (optional, 0..24 chars)
+//   - lastVaccineName: string (optional, 0..80 chars)
+//   - vaccineDueDate: string (optional, 0..10 chars; '' or YYYY-MM-DD)
+//   - photoDataUrl: string (optional, 0..130000 chars; '' or 'data:image/jpeg;base64,...')
+//   - createdAt: timestamp (required, immutable on update)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: users/{uid}/savedProviders/{providerId}
+// Document ID: Provider UID
+// Access: Strictly owner-only
+// Fields:
+//   - savedAt: timestamp (required)
+//
+// Subcollection: users/{uid}/fcmTokens/{tokenId}
+// Document ID: Device token ID or client-generated ID
+// Access: Strictly owner-only
+// Fields:
+//   - token: string (required, 20..4096 chars)
+//   - platform: string (required, must be 'android')
+//   - updatedAt: timestamp (required, == request.time)
+//
+// Collection: providers/{providerId}
+// Document ID: Provider's Firebase Auth UID (must NOT start with 'example-')
+// Access: Public read ONLY when approvalStatus == 'approved' && isActive == true;
+//   owner and staff (custom claim staff==true || admin==true) may always read.
+// Fields:
+//   - ownerUid: string (required, must equal providerId, immutable on update)
+//   - businessName: string (required, 2..80 chars)
+//   - description: string (required, 10..800 chars)
+//   - area: string (required, 2..80 chars)
+//   - serviceType: string (required, enum: grooming|walking|boarding|vet|training|sitting)
+//   - startingPriceInr: number >= 0 && <= 1000000, or null (required;
+//       client create allows only null or 0; client update cannot modify it;
+//       maintained server-side by syncStartingPrice)
+//   - ratingSum: number >= 0 (optional, server-derived by submitReview;
+//       disallowed on client create; immutable on non-staff update)
+//   - averageRating: number >= 0 && <= 5, or null (optional, server-derived;
+//       disallowed on client create; immutable on update)
+//   - reviewCount: int >= 0 && <= 10000000, or null (optional, server-derived;
+//       disallowed on client create; immutable on update)
+//   - cancellationPolicy: string (optional, 0..240 chars)
+//   - preVisitChecklist: string (optional, 0..300 chars)
+//   - isActive: bool (required; false on client create)
+//   - approvalStatus: string (required, enum: pending|approved|rejected; 'pending' on create)
+//   - verificationSubmitted: bool (required, must be true on create/update)
+//   - rejectionReason: string (optional, 0..240 chars; writable by staff;
+//       immutable or cleared to '' on rejected->pending resubmit by owner)
+//   - lat: number (optional, -90..90; must co-occur with lng)
+//   - lng: number (optional, -180..180; must co-occur with lat)
+//   - photoDataUrl: string (optional, 0..130000 chars; '' or 'data:image/jpeg;base64,...')
+//   - isFeatured: bool (optional, server-managed; false or absent on client create;
+//       immutable on client update)
+//   - featuredUntil: timestamp or null (optional, server-managed; null or absent on
+//       client create; immutable on client update)
+//   - createdAt: timestamp (required, immutable on update)
+//   - updatedAt: timestamp (required)
+// Forbidden: isExample field, providerId matching '^example-.*'
+//
+// Subcollection: providers/{providerId}/verificationProofs/{proofId}
+// Document ID: Client-generated or auto ID
+// Access: Owner and staff read; owner create only while provider doc does not
+//   exist yet, is 'rejected', or is 'pending' with verificationSubmitted == false;
+//   no updates; delete by staff or by owner when provider doc does not exist or
+//   is 'rejected'.
+// Fields:
+//   - label: string (required, 2..60 chars)
+//   - photoDataUrl: string (required, <= 250000 chars,
+//       data:image/(jpeg|jpg|png|webp);base64,...)
+//   - uploadedAt: timestamp (required, == request.time)
+//
+// Subcollection: providers/{providerId}/private/verification
+// Document ID: verification
+// Access: Owner and staff read; owner create/update (without staff audit fields);
+//   staff update
+// Fields:
+//   - providerUid: string (required, must equal providerId, immutable)
+//   - businessPhone: string (required, 7..24 chars)
+//   - verificationIdType: string (required, enum: govt_id|business_reg|pan|gst)
+//   - verificationRefLast4: string (required, 4..32 chars)
+//   - submittedAt: timestamp (required)
+//   - reviewedByUid: string (optional, 0..128 chars; staff-only)
+//   - reviewedAt: timestamp (optional; staff-only)
+//   - decision: string (optional, enum: pending|approved|rejected; staff-only for approved/rejected)
+//   - rejectionReason: string (optional, 0..240 chars; staff-only)
+//
+// Subcollection: providers/{providerId}/customerNotes/{ownerUid}
+// Document ID: Customer (pet owner) Firebase Auth UID
+// Access: Strictly private to the provider (isOwner(providerId))
+// Fields:
+//   - note: string (required, 0..500 chars)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: providers/{providerId}/reviews/{reviewId}
+// Document ID: Booking ID (created server-side by submitReview)
+// Access: Public read; ALL client writes (create/update/delete) denied
+//
+// Subcollection: providers/{providerId}/services/{serviceId}
+// Document ID: Client-generated or auto ID
+// Access: Public read; provider owner-only write
+// Fields:
+//   - name: string (required, 2..80 chars)
+//   - durationMinutes: number (required, > 0 && <= 1440)
+//   - priceInr: number (required, > 0 && <= 1000000)
+//   - createdAt: timestamp (required, immutable on update)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: providers/{providerId}/openTimes/{slotId}
+// Document ID: Client-generated or auto ID
+// Access: Public read; provider owner-only create; NO client update/delete
+// Fields:
+//   - dateKey: string (required, YYYY-MM-DD matching ^[0-9]{4}-[0-9]{2}-[0-9]{2}$)
+//   - timeLabel: string (required, 1..20 chars)
+//   - startAt: timestamp (required, must be > request.time on create)
+//   - status: string (required, must be 'open' on create)
+//   - createdAt: timestamp (required)
+//
+// Collection: bookings/{bookingId}
+// Document ID: Auto-generated by backend Admin SDK
+// Access: Read-only for participating ownerUid or providerUid;
+//   ALL writes (create/update/delete) denied for clients
+//
+// Subcollection: bookings/{bookingId}/private/contact
+// Document ID: contact
+// Access: Server-only write; owner always read; provider read ONLY when
+//   status == 'confirmed' && request.time < resource.data.expiresAt
+// Fields:
+//   - ownerUid: string
+//   - providerUid: string
+//   - ownerPhone: string
+//   - status: string ('confirmed')
+//   - expiresAt: timestamp
+//
+// Subcollection: bookings/{bookingId}/messages/{messageId}
+// Document ID: Client-generated or auto ID
+// Access: Strictly participant-only (ownerUid or providerUid of parent booking);
+//   immutable after creation (no update or delete)
+// Fields:
+//   - senderUid: string (required, must equal request.auth.uid)
+//   - senderName: string (required, 1..80 chars)
+//   - text: string (required, 1..500 chars)
+//   - createdAt: timestamp (required)
+//
+// Collection: lostPets/{alertId}
+// Document ID: Client-generated or auto ID
+// Access: Authenticated read; authenticated create; reporter-only update/delete
+// Fields:
+//   - reporterUid: string (required, must equal request.auth.uid on create, immutable)
+//   - petName: string (required, 1..60 chars)
+//   - petType: string (required, 1..30 chars)
+//   - area: string (required, 2..80 chars)
+//   - description: string (required, 5..400 chars)
+//   - contactPhone: string (required, 7..24 chars)
+//   - photoDataUrl: string (optional, 0..130000 chars; '' or 'data:image/jpeg;base64,...')
+//   - status: string (required, 'lost' on create; 'lost'|'found' on update)
+//   - createdAt: timestamp (required, == request.time on create, immutable on update)
+//
+// Collection: adoptions/{listingId}
+// Document ID: Client-generated or auto ID
+// Access: Authenticated read; authenticated create; poster-only update/delete
+// Fields:
+//   - posterUid: string (required, must equal request.auth.uid on create, immutable)
+//   - petName: string (required, 1..60 chars)
+//   - petType: string (optional, 0..30 chars)
+//   - breed: string (optional, 0..60 chars)
+//   - age: string (optional, 0..30 chars)
+//   - shelterName: string (optional, 0..80 chars)
+//   - area: string (required, 2..80 chars)
+//   - description: string (optional, 0..600 chars)
+//   - contactPhone: string (required, 7..24 chars)
+//   - status: string (required, 'available' on create; 'available'|'adopted' on update)
+//   - createdAt: timestamp (required, == request.time on create, immutable on update)
+//
+// Collection: supportTickets/{ticketId}
+// Document ID: Client-generated or auto ID
+// Access: Reporter-only read; authenticated create; NO client update or delete
+// Fields:
+//   - reporterUid: string (required, must equal request.auth.uid)
+//   - category: string (required, enum: support|report_provider|report_owner|bug)
+//   - subject: string (required, 3..100 chars)
+//   - details: string (required, 5..600 chars)
+//   - targetId: string (optional, 0..128 chars)
+//   - status: string (required, must be 'open' on create)
+//   - createdAt: timestamp (required, == request.time on create)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isStaff() {
+      return isAuthenticated() &&
+             (('staff' in request.auth.token && request.auth.token.staff == true) ||
+              ('admin' in request.auth.token && request.auth.token.admin == true));
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidString(value, minLen, maxLen) {
+      return value is string &&
+             value.size() >= minLen &&
+             value.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || isValidString(data[field], 0, maxLen);
+    }
+
+    function isValidOptionalPhotoDataUrl(data) {
+      return !('photoDataUrl' in data) ||
+             (data.photoDataUrl is string &&
+              data.photoDataUrl.size() <= 130000 &&
+              (data.photoDataUrl == '' ||
+               (data.photoDataUrl.size() > 23 &&
+                data.photoDataUrl[0:23] == 'data:image/jpeg;base64,')));
+    }
+
+    function isValidOptionalGeoPair(data) {
+      return (('lat' in data) == ('lng' in data)) &&
+             (!('lat' in data) ||
+              (data.lat is number &&
+               data.lat >= -90.0 &&
+               data.lat <= 90.0 &&
+               data.lng is number &&
+               data.lng >= -180.0 &&
+               data.lng <= 180.0));
+    }
+
+    function isValidOptionalDateKey(data, field) {
+      return !(field in data) ||
+             (data[field] is string &&
+              data[field].size() <= 10 &&
+              (data[field] == '' ||
+               data[field].matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')));
+    }
+
+    function isValidBehaviorTagItem(item) {
+      return isValidString(item, 1, 40);
+    }
+
+    function isValidOptionalBehaviorTags(data) {
+      return !('behaviorTags' in data) ||
+             (data.behaviorTags is list &&
+              data.behaviorTags.size() <= 6 &&
+              (data.behaviorTags.size() < 1 || isValidBehaviorTagItem(data.behaviorTags[0])) &&
+              (data.behaviorTags.size() < 2 || isValidBehaviorTagItem(data.behaviorTags[1])) &&
+              (data.behaviorTags.size() < 3 || isValidBehaviorTagItem(data.behaviorTags[2])) &&
+              (data.behaviorTags.size() < 4 || isValidBehaviorTagItem(data.behaviorTags[3])) &&
+              (data.behaviorTags.size() < 5 || isValidBehaviorTagItem(data.behaviorTags[4])) &&
+              (data.behaviorTags.size() < 6 || isValidBehaviorTagItem(data.behaviorTags[5])));
+    }
+
+    function isValidOptionalWeightKg(data) {
+      return !('weightKg' in data) ||
+             isValidString(data.weightKg, 0, 20) ||
+             (data.weightKg is number &&
+              data.weightKg >= 0 &&
+              data.weightKg <= 200);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidEmailField(value) {
+      return isValidString(value, 0, 160) &&
+             (value == '' || isValidEmail(value));
+    }
+
+    function hasTokenEmail() {
+      return ('email' in request.auth.token) &&
+             request.auth.token.email is string &&
+             request.auth.token.email.size() > 0;
+    }
+
+    function isEmailAllowedOnCreate(data) {
+      return !hasTokenEmail() ||
+             data.email == '' ||
+             data.email == request.auth.token.email;
+    }
+
+    function isEmailAllowedOnUpdate(data) {
+      return !hasTokenEmail() ||
+             data.email == request.auth.token.email ||
+             (('email' in resource.data) && data.email == resource.data.email);
+    }
+
+    function createdAtUnchanged() {
+      return !('createdAt' in resource.data) ||
+             (('createdAt' in request.resource.data) &&
+              request.resource.data.createdAt == resource.data.createdAt);
+    }
+
+    function isExampleProviderId(providerId) {
+      return providerId.matches('^example-.*');
+    }
+
+    function isValidServiceType(serviceType) {
+      return serviceType is string &&
+             serviceType in [
+               'grooming',
+               'walking',
+               'boarding',
+               'vet',
+               'training',
+               'sitting'
+             ];
+    }
+
+    function isStartingPriceUnchangedOnUpdate() {
+      return (('startingPriceInr' in resource.data) &&
+              request.resource.data.startingPriceInr == resource.data.startingPriceInr) ||
+             (!('startingPriceInr' in resource.data) &&
+              request.resource.data.startingPriceInr == null);
+    }
+
+    function ratingFieldsUnchangedOnUpdate() {
+      return !request.resource.data.diff(resource.data).affectedKeys()
+               .hasAny(['ratingSum', 'averageRating', 'reviewCount']);
+    }
+
+    function loyaltyPointsUnchangedOnUpdate() {
+      return !request.resource.data.diff(resource.data).affectedKeys()
+               .hasAny(['loyaltyPoints']);
+    }
+
+    function isValidProofPhotoDataUrl(value) {
+      return value is string &&
+             value.size() <= 250000 &&
+             value.matches('^data:image/(jpeg|jpg|png|webp);base64,.+$');
+    }
+
+    function canCreateVerificationProof(providerId) {
+      let providerPath = /databases/$(database)/documents/providers/$(providerId);
+      return !exists(providerPath) ||
+             get(providerPath).data.approvalStatus == 'rejected' ||
+             (get(providerPath).data.approvalStatus == 'pending' &&
+              get(providerPath).data.verificationSubmitted == false);
+    }
+
+    function canOwnerDeleteVerificationProof(providerId) {
+      let providerPath = /databases/$(database)/documents/providers/$(providerId);
+      return !exists(providerPath) ||
+             get(providerPath).data.approvalStatus == 'rejected';
+    }
+
+    function featuredFieldsUnchangedOnUpdate() {
+      return !request.resource.data.diff(resource.data).affectedKeys()
+               .hasAny(['isFeatured', 'featuredUntil']);
+    }
+
+    function providerDetailsUnchangedOnUpdate() {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+               'businessName',
+               'description',
+               'area',
+               'serviceType',
+               'cancellationPolicy',
+               'preVisitChecklist',
+               'photoDataUrl',
+               'lat',
+               'lng'
+             ]);
+    }
+
+    function isValidOwnerProviderApprovalUpdate() {
+      let prevStatus = resource.data.approvalStatus;
+      let nextStatus = request.resource.data.approvalStatus;
+      let reasonUnchanged =
+        (!('rejectionReason' in resource.data) && !('rejectionReason' in request.resource.data)) ||
+        (('rejectionReason' in resource.data) &&
+         ('rejectionReason' in request.resource.data) &&
+         request.resource.data.rejectionReason == resource.data.rejectionReason);
+      let reasonCleared =
+        !('rejectionReason' in request.resource.data) ||
+        request.resource.data.rejectionReason == '';
+
+      return (prevStatus == 'approved' &&
+              nextStatus == 'approved' &&
+              reasonUnchanged &&
+              providerDetailsUnchangedOnUpdate()) ||
+             (prevStatus == 'pending' &&
+              nextStatus == 'pending' &&
+              request.resource.data.isActive == false &&
+              reasonUnchanged &&
+              providerDetailsUnchangedOnUpdate()) ||
+             (prevStatus == 'rejected' &&
+              nextStatus == 'pending' &&
+              request.resource.data.isActive == false &&
+              (reasonCleared || reasonUnchanged));
+    }
+
+    function isValidOwnerVerificationUpdate() {
+      let decisionValid =
+        !('decision' in request.resource.data) ||
+        request.resource.data.decision == 'pending' ||
+        (('decision' in resource.data) &&
+         request.resource.data.decision == resource.data.decision);
+      let reasonValid =
+        !('rejectionReason' in request.resource.data) ||
+        request.resource.data.rejectionReason == '' ||
+        (('rejectionReason' in resource.data) &&
+         request.resource.data.rejectionReason == resource.data.rejectionReason);
+
+      return areImmutableFieldsUnchanged(['reviewedByUid', 'reviewedAt']) &&
+             decisionValid &&
+             reasonValid;
+    }
+
+    function isBookingParticipant(bookingId) {
+      let bookingPath = /databases/$(database)/documents/bookings/$(bookingId);
+      return isAuthenticated() &&
+             exists(bookingPath) &&
+             (get(bookingPath).data.ownerUid == request.auth.uid ||
+              get(bookingPath).data.providerUid == request.auth.uid);
+    }
+
+    // ===============================================================
+    // Domain Validators (used in both create and update rules)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasOnlyAllowedFields(data, [
+               'name',
+               'phone',
+               'email',
+               'profileComplete',
+               'loyaltyPoints',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'name',
+               'phone',
+               'email',
+               'profileComplete',
+               'updatedAt'
+             ]) &&
+             isValidString(data.name, 1, 80) &&
+             isValidString(data.phone, 0, 24) &&
+             isValidEmailField(data.email) &&
+             data.profileComplete is bool &&
+             (!('loyaltyPoints' in data) ||
+              (data.loyaltyPoints is int &&
+               data.loyaltyPoints >= 0 &&
+               data.loyaltyPoints <= 100000000)) &&
+             (!('createdAt' in data) || data.createdAt is timestamp) &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidPet(data) {
+      return hasOnlyAllowedFields(data, [
+               'name',
+               'type',
+               'breed',
+               'age',
+               'notes',
+               'weightKg',
+               'allergies',
+               'microchipNumber',
+               'behaviorTags',
+               'emergencyVetName',
+               'emergencyVetPhone',
+               'lastVaccineName',
+               'vaccineDueDate',
+               'photoDataUrl',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'name',
+               'type',
+               'breed',
+               'age',
+               'notes',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             isValidString(data.name, 1, 60) &&
+             isValidString(data.type, 1, 30) &&
+             isValidString(data.breed, 0, 60) &&
+             isValidString(data.age, 0, 30) &&
+             isValidString(data.notes, 0, 400) &&
+             isValidOptionalWeightKg(data) &&
+             isValidOptionalString(data, 'allergies', 200) &&
+             isValidOptionalString(data, 'microchipNumber', 64) &&
+             isValidOptionalBehaviorTags(data) &&
+             isValidOptionalString(data, 'emergencyVetName', 80) &&
+             isValidOptionalString(data, 'emergencyVetPhone', 24) &&
+             isValidOptionalString(data, 'lastVaccineName', 80) &&
+             isValidOptionalDateKey(data, 'vaccineDueDate') &&
+             isValidOptionalPhotoDataUrl(data) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidSavedProvider(data) {
+      return hasOnlyAllowedFields(data, ['savedAt']) &&
+             hasRequiredFields(data, ['savedAt']) &&
+             data.savedAt is timestamp;
+    }
+
+    function isValidFcmToken(data) {
+      return hasOnlyAllowedFields(data, [
+               'token',
+               'platform',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'token',
+               'platform',
+               'updatedAt'
+             ]) &&
+             isValidString(data.token, 20, 4096) &&
+             data.platform is string &&
+             data.platform == 'android' &&
+             data.updatedAt is timestamp &&
+             data.updatedAt == request.time;
+    }
+
+    function isValidProvider(data, providerId) {
+      return hasOnlyAllowedFields(data, [
+               'ownerUid',
+               'businessName',
+               'description',
+               'area',
+               'serviceType',
+               'startingPriceInr',
+               'ratingSum',
+               'averageRating',
+               'reviewCount',
+               'cancellationPolicy',
+               'preVisitChecklist',
+               'isActive',
+               'approvalStatus',
+               'verificationSubmitted',
+               'rejectionReason',
+               'lat',
+               'lng',
+               'photoDataUrl',
+               'isFeatured',
+               'featuredUntil',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'ownerUid',
+               'businessName',
+               'description',
+               'area',
+               'serviceType',
+               'startingPriceInr',
+               'isActive',
+               'approvalStatus',
+               'verificationSubmitted',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             !('isExample' in data) &&
+             data.ownerUid is string &&
+             data.ownerUid == providerId &&
+             isValidString(data.businessName, 2, 80) &&
+             isValidString(data.description, 10, 800) &&
+             isValidString(data.area, 2, 80) &&
+             isValidServiceType(data.serviceType) &&
+             (data.startingPriceInr == null ||
+              (data.startingPriceInr is number &&
+               data.startingPriceInr >= 0 &&
+               data.startingPriceInr <= 1000000)) &&
+             (!('ratingSum' in data) ||
+              data.ratingSum == null ||
+              (data.ratingSum is number &&
+               data.ratingSum >= 0 &&
+               data.ratingSum <= 50000000)) &&
+             (!('averageRating' in data) ||
+              data.averageRating == null ||
+              (data.averageRating is number &&
+               data.averageRating >= 0 &&
+               data.averageRating <= 5)) &&
+             (!('reviewCount' in data) ||
+              data.reviewCount == null ||
+              (data.reviewCount is int &&
+               data.reviewCount >= 0 &&
+               data.reviewCount <= 10000000)) &&
+             isValidOptionalString(data, 'cancellationPolicy', 240) &&
+             isValidOptionalString(data, 'preVisitChecklist', 300) &&
+             data.isActive is bool &&
+             data.approvalStatus is string &&
+             data.approvalStatus in ['pending', 'approved', 'rejected'] &&
+             data.verificationSubmitted is bool &&
+             data.verificationSubmitted == true &&
+             isValidOptionalString(data, 'rejectionReason', 240) &&
+             isValidOptionalGeoPair(data) &&
+             isValidOptionalPhotoDataUrl(data) &&
+             (!('isFeatured' in data) || data.isFeatured is bool) &&
+             (!('featuredUntil' in data) ||
+              data.featuredUntil == null ||
+              data.featuredUntil is timestamp) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidVerificationProofCreate(data) {
+      return hasOnlyAllowedFields(data, [
+               'label',
+               'photoDataUrl',
+               'uploadedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'label',
+               'photoDataUrl',
+               'uploadedAt'
+             ]) &&
+             isValidString(data.label, 2, 60) &&
+             isValidProofPhotoDataUrl(data.photoDataUrl) &&
+             data.uploadedAt is timestamp &&
+             data.uploadedAt == request.time;
+    }
+
+    function isValidProviderVerification(data, providerId) {
+      return hasOnlyAllowedFields(data, [
+               'providerUid',
+               'businessPhone',
+               'verificationIdType',
+               'verificationRefLast4',
+               'submittedAt',
+               'reviewedByUid',
+               'reviewedAt',
+               'decision',
+               'rejectionReason'
+             ]) &&
+             hasRequiredFields(data, [
+               'providerUid',
+               'businessPhone',
+               'verificationIdType',
+               'verificationRefLast4',
+               'submittedAt'
+             ]) &&
+             data.providerUid is string &&
+             data.providerUid == providerId &&
+             isValidString(data.businessPhone, 7, 24) &&
+             data.verificationIdType is string &&
+             data.verificationIdType in ['govt_id', 'business_reg', 'pan', 'gst'] &&
+             isValidString(data.verificationRefLast4, 4, 32) &&
+             data.submittedAt is timestamp &&
+             isValidOptionalString(data, 'reviewedByUid', 128) &&
+             (!('reviewedAt' in data) || data.reviewedAt is timestamp) &&
+             (!('decision' in data) ||
+              (data.decision is string &&
+               data.decision in ['pending', 'approved', 'rejected'])) &&
+             isValidOptionalString(data, 'rejectionReason', 240);
+    }
+
+    function isValidCustomerNote(data) {
+      return hasOnlyAllowedFields(data, ['note', 'updatedAt']) &&
+             hasRequiredFields(data, ['note', 'updatedAt']) &&
+             isValidString(data.note, 0, 500) &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidService(data) {
+      return hasOnlyAllowedFields(data, [
+               'name',
+               'durationMinutes',
+               'priceInr',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'name',
+               'durationMinutes',
+               'priceInr',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             isValidString(data.name, 2, 80) &&
+             data.durationMinutes is number &&
+             data.durationMinutes > 0 &&
+             data.durationMinutes <= 1440 &&
+             data.priceInr is number &&
+             data.priceInr > 0 &&
+             data.priceInr <= 1000000 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidOpenTimeCreate(data) {
+      return hasOnlyAllowedFields(data, [
+               'dateKey',
+               'timeLabel',
+               'startAt',
+               'status',
+               'createdAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'dateKey',
+               'timeLabel',
+               'startAt',
+               'status',
+               'createdAt'
+             ]) &&
+             data.dateKey is string &&
+             data.dateKey.size() == 10 &&
+             data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+             isValidString(data.timeLabel, 1, 20) &&
+             data.startAt is timestamp &&
+             data.startAt > request.time &&
+             data.status == 'open' &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidBookingMessageCreate(data) {
+      return hasOnlyAllowedFields(data, [
+               'senderUid',
+               'senderName',
+               'text',
+               'createdAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'senderUid',
+               'senderName',
+               'text',
+               'createdAt'
+             ]) &&
+             data.senderUid is string &&
+             data.senderUid == request.auth.uid &&
+             isValidString(data.senderName, 1, 80) &&
+             isValidString(data.text, 1, 500) &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidLostPet(data) {
+      return hasOnlyAllowedFields(data, [
+               'reporterUid',
+               'petName',
+               'petType',
+               'area',
+               'description',
+               'contactPhone',
+               'photoDataUrl',
+               'status',
+               'createdAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'reporterUid',
+               'petName',
+               'petType',
+               'area',
+               'description',
+               'contactPhone',
+               'status',
+               'createdAt'
+             ]) &&
+             data.reporterUid is string &&
+             data.reporterUid.size() > 0 &&
+             data.reporterUid.size() <= 128 &&
+             isValidString(data.petName, 1, 60) &&
+             isValidString(data.petType, 1, 30) &&
+             isValidString(data.area, 2, 80) &&
+             isValidString(data.description, 5, 400) &&
+             isValidString(data.contactPhone, 7, 24) &&
+             isValidOptionalPhotoDataUrl(data) &&
+             data.status in ['lost', 'found'] &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidAdoption(data) {
+      return hasOnlyAllowedFields(data, [
+               'posterUid',
+               'petName',
+               'petType',
+               'breed',
+               'age',
+               'shelterName',
+               'area',
+               'description',
+               'contactPhone',
+               'status',
+               'createdAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'posterUid',
+               'petName',
+               'area',
+               'contactPhone',
+               'status',
+               'createdAt'
+             ]) &&
+             data.posterUid is string &&
+             data.posterUid.size() > 0 &&
+             data.posterUid.size() <= 128 &&
+             isValidString(data.petName, 1, 60) &&
+             isValidOptionalString(data, 'petType', 30) &&
+             isValidOptionalString(data, 'breed', 60) &&
+             isValidOptionalString(data, 'age', 30) &&
+             isValidOptionalString(data, 'shelterName', 80) &&
+             isValidString(data.area, 2, 80) &&
+             isValidOptionalString(data, 'description', 600) &&
+             isValidString(data.contactPhone, 7, 24) &&
+             data.status in ['available', 'adopted'] &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidSupportTicketCreate(data) {
+      return hasOnlyAllowedFields(data, [
+               'reporterUid',
+               'category',
+               'subject',
+               'details',
+               'targetId',
+               'status',
+               'createdAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'reporterUid',
+               'category',
+               'subject',
+               'details',
+               'status',
+               'createdAt'
+             ]) &&
+             data.reporterUid is string &&
+             data.reporterUid.size() > 0 &&
+             data.reporterUid.size() <= 128 &&
+             data.category in [
+               'support',
+               'report_provider',
+               'report_owner',
+               'bug'
+             ] &&
+             isValidString(data.subject, 3, 100) &&
+             isValidString(data.details, 5, 600) &&
+             isValidOptionalString(data, 'targetId', 128) &&
+             data.status == 'open' &&
+             data.createdAt is timestamp;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. User profiles (private PII - owner only; loyaltyPoints server-managed)
+    match /users/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+                       hasRequiredFields(request.resource.data, ['createdAt']) &&
+                       isValidUser(request.resource.data) &&
+                       !('loyaltyPoints' in request.resource.data) &&
+                       isEmailAllowedOnCreate(request.resource.data);
+      allow update: if isOwner(uid) &&
+                       isValidUser(request.resource.data) &&
+                       createdAtUnchanged() &&
+                       loyaltyPointsUnchangedOnUpdate() &&
+                       isEmailAllowedOnUpdate(request.resource.data);
+      allow delete: if isOwner(uid);
+
+      // 2. User pets (private - owner only)
+      match /pets/{petId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidPet(request.resource.data);
+        allow update: if isOwner(uid) &&
+                         isValidPet(request.resource.data) &&
+                         createdAtUnchanged();
+        allow delete: if isOwner(uid);
+      }
+
+      // 3. Saved / bookmarked providers (private - owner only)
+      match /savedProviders/{providerId} {
+        allow read: if isOwner(uid);
+        allow create: if isOwner(uid) &&
+                         isValidSavedProvider(request.resource.data);
+        allow update: if isOwner(uid) &&
+                         isValidSavedProvider(request.resource.data);
+        allow delete: if isOwner(uid);
+      }
+
+      // 3b. FCM device tokens for push notifications (private - owner only)
+      match /fcmTokens/{tokenId} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) &&
+                                 isValidFcmToken(request.resource.data);
+      }
+    }
+
+    // 4. Provider listings (public read ONLY when approved & active; owner & staff always read)
+    match /providers/{providerId} {
+      allow read: if isOwner(providerId) ||
+                     isStaff() ||
+                     (resource.data.approvalStatus == 'approved' &&
+                      resource.data.isActive == true);
+      allow create: if isOwner(providerId) &&
+                       !isExampleProviderId(providerId) &&
+                       isValidProvider(request.resource.data, providerId) &&
+                       request.resource.data.approvalStatus == 'pending' &&
+                       request.resource.data.isActive == false &&
+                       request.resource.data.verificationSubmitted == true &&
+                       !('ratingSum' in request.resource.data) &&
+                       !('averageRating' in request.resource.data) &&
+                       !('reviewCount' in request.resource.data) &&
+                       (!('rejectionReason' in request.resource.data) ||
+                        request.resource.data.rejectionReason == '') &&
+                       (!('isFeatured' in request.resource.data) ||
+                        request.resource.data.isFeatured == false) &&
+                       (!('featuredUntil' in request.resource.data) ||
+                        request.resource.data.featuredUntil == null) &&
+                       (request.resource.data.startingPriceInr == null ||
+                        request.resource.data.startingPriceInr == 0) &&
+                       existsAfter(/databases/$(database)/documents/providers/$(providerId)/private/verification);
+      allow update: if !isExampleProviderId(providerId) &&
+                       isValidProvider(request.resource.data, providerId) &&
+                       request.resource.data.ownerUid == resource.data.ownerUid &&
+                       createdAtUnchanged() &&
+                       isStartingPriceUnchangedOnUpdate() &&
+                       ratingFieldsUnchangedOnUpdate() &&
+                       featuredFieldsUnchangedOnUpdate() &&
+                       (
+                         (isOwner(providerId) && isValidOwnerProviderApprovalUpdate()) ||
+                         isStaff()
+                       );
+      allow delete: if isOwner(providerId) &&
+                       !isExampleProviderId(providerId);
+
+      // 4b. Provider verification PII (strictly owner & staff; staff audit fields locked for owners)
+      match /private/verification {
+        allow read: if isOwner(providerId) || isStaff();
+        allow create: if isOwner(providerId) &&
+                         !isExampleProviderId(providerId) &&
+                         isValidProviderVerification(request.resource.data, providerId) &&
+                         !('reviewedByUid' in request.resource.data) &&
+                         !('reviewedAt' in request.resource.data) &&
+                         (!('decision' in request.resource.data) ||
+                          request.resource.data.decision == 'pending') &&
+                         (!('rejectionReason' in request.resource.data) ||
+                          request.resource.data.rejectionReason == '');
+        allow update: if !isExampleProviderId(providerId) &&
+                         isValidProviderVerification(request.resource.data, providerId) &&
+                         request.resource.data.providerUid == resource.data.providerUid &&
+                         (
+                           (isOwner(providerId) && isValidOwnerVerificationUpdate()) ||
+                           isStaff()
+                         );
+        allow delete: if false;
+      }
+
+      // 4c. Provider verification proof images (owner & staff read; locked once submitted/approved)
+      match /verificationProofs/{proofId} {
+        allow read: if isOwner(providerId) || isStaff();
+        allow create: if isOwner(providerId) &&
+                         !isExampleProviderId(providerId) &&
+                         isValidVerificationProofCreate(request.resource.data) &&
+                         canCreateVerificationProof(providerId);
+        allow update: if false;
+        allow delete: if isStaff() ||
+                         (isOwner(providerId) &&
+                          !isExampleProviderId(providerId) &&
+                          canOwnerDeleteVerificationProof(providerId));
+      }
+
+      // 5. Provider private customer notes (strictly provider-only)
+      match /customerNotes/{ownerUid} {
+        allow read: if isOwner(providerId);
+        allow create, update: if isOwner(providerId) &&
+                                 !isExampleProviderId(providerId) &&
+                                 isValidCustomerNote(request.resource.data);
+        allow delete: if isOwner(providerId) &&
+                         !isExampleProviderId(providerId);
+      }
+
+      // 6. Provider services (public read; provider owner write)
+      match /services/{serviceId} {
+        allow read: if true;
+        allow create: if isOwner(providerId) &&
+                         !isExampleProviderId(providerId) &&
+                         isValidService(request.resource.data);
+        allow update: if isOwner(providerId) &&
+                         !isExampleProviderId(providerId) &&
+                         isValidService(request.resource.data) &&
+                         createdAtUnchanged();
+        allow delete: if isOwner(providerId) &&
+                         !isExampleProviderId(providerId);
+      }
+
+      // 7. Provider open time slots (public read; owner create; server-only update/delete)
+      match /openTimes/{slotId} {
+        allow read: if true;
+        allow create: if isOwner(providerId) &&
+                         !isExampleProviderId(providerId) &&
+                         isValidOpenTimeCreate(request.resource.data);
+        allow update, delete: if false;
+      }
+
+      // 8. Provider reviews (public read; server-only writes)
+      match /reviews/{reviewId} {
+        allow read: if true;
+        allow write: if false; // Created & anonymized exclusively via backend Admin SDK
+      }
+    }
+
+    // 9. Bookings (participants read-only; all mutations via backend Admin SDK)
+    match /bookings/{bookingId} {
+      allow read: if isAuthenticated() &&
+                     (resource.data.ownerUid == request.auth.uid ||
+                      resource.data.providerUid == request.auth.uid);
+      allow write: if false;
+
+      // 9b. Booking private contact PII (server-only write; time-bounded provider read)
+      match /private/contact {
+        allow read: if isAuthenticated() && (
+          resource.data.ownerUid == request.auth.uid ||
+          (
+            resource.data.providerUid == request.auth.uid &&
+            resource.data.status == 'confirmed' &&
+            resource.data.expiresAt is timestamp &&
+            request.time < resource.data.expiresAt
+          )
+        );
+        allow write: if false;
+      }
+
+      // 10. In-app booking chat messages (participants only; append-only)
+      match /messages/{messageId} {
+        allow read: if isBookingParticipant(bookingId);
+        allow create: if isBookingParticipant(bookingId) &&
+                         isValidBookingMessageCreate(request.resource.data);
+        allow update, delete: if false;
+      }
+    }
+
+    // 11. Community lost pet alerts (authenticated read; authenticated create; reporter update/delete)
+    match /lostPets/{alertId} {
+      allow read: if request.auth != null;
+      allow create: if isAuthenticated() &&
+                       request.resource.data.reporterUid == request.auth.uid &&
+                       request.resource.data.status == 'lost' &&
+                       request.resource.data.createdAt == request.time &&
+                       isValidLostPet(request.resource.data);
+      allow update: if isAuthenticated() &&
+                       resource.data.reporterUid == request.auth.uid &&
+                       request.resource.data.reporterUid == resource.data.reporterUid &&
+                       request.resource.data.status in ['lost', 'found'] &&
+                       createdAtUnchanged() &&
+                       isValidLostPet(request.resource.data);
+      allow delete: if isAuthenticated() &&
+                       resource.data.reporterUid == request.auth.uid;
+    }
+
+    // 12. Shelter & community adoption listings (authenticated read; authenticated create; poster update/delete)
+    match /adoptions/{listingId} {
+      allow read: if request.auth != null;
+      allow create: if isAuthenticated() &&
+                       request.resource.data.posterUid == request.auth.uid &&
+                       request.resource.data.status == 'available' &&
+                       request.resource.data.createdAt == request.time &&
+                       isValidAdoption(request.resource.data);
+      allow update: if isAuthenticated() &&
+                       resource.data.posterUid == request.auth.uid &&
+                       request.resource.data.posterUid == resource.data.posterUid &&
+                       request.resource.data.status in ['available', 'adopted'] &&
+                       createdAtUnchanged() &&
+                       isValidAdoption(request.resource.data);
+      allow delete: if isAuthenticated() &&
+                       resource.data.posterUid == request.auth.uid;
+    }
+
+    // 13. Support tickets & abuse reports (reporter read & create only; immutable)
+    match /supportTickets/{ticketId} {
+      allow read: if isAuthenticated() &&
+                     resource.data.reporterUid == request.auth.uid;
+      allow create: if isAuthenticated() &&
+                       request.resource.data.reporterUid == request.auth.uid &&
+                       request.resource.data.createdAt == request.time &&
+                       isValidSupportTicketCreate(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // 14. Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

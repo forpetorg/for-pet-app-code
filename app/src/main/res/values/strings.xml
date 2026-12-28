@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">forpet</string>
+    <!-- Do NOT define default_web_client_id here: the Google Services plugin generates it
+         automatically when app/google-services.json includes a Web OAuth client. -->
+</resources>
