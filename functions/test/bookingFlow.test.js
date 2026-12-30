@@ -184,13 +184,15 @@ test("full booking lifecycle: privacy reveal, auto-decline, role checks, slot re
   assert.equal(conf.ok, true, JSON.stringify(conf.body));
   assert.equal(conf.body.result.autoDeclinedCount, 1);
 
-  const [snapAConf, snapBDecl, slot1Snap] = await Promise.all([
+  const [snapAConf, contactASnap, snapBDecl, slot1Snap] = await Promise.all([
     db.doc(`bookings/${bookingAId}`).get(),
+    db.doc(`bookings/${bookingAId}/private/contact`).get(),
     db.doc(`bookings/${bookingBId}`).get(),
     db.doc(`providers/${provider.uid}/openTimes/slot1`).get(),
   ]);
   assert.equal(snapAConf.get("status"), "confirmed");
-  assert.equal(snapAConf.get("ownerPhone"), "+919222222222");
+  assert.equal(snapAConf.get("ownerPhone"), undefined);
+  assert.equal(contactASnap.get("ownerPhone"), "+919222222222");
   assert.equal(snapBDecl.get("status"), "declined");
   assert.equal(snapBDecl.get("ownerPhone"), undefined);
   assert.equal(slot1Snap.get("status"), "booked");
@@ -201,7 +203,15 @@ test("full booking lifecycle: privacy reveal, auto-decline, role checks, slot re
   // 7. Provider cannot delete booked slot1.
   assert.equal((await callFn("removeOpenTime", provider.idToken, { slotId: "slot1" })).ok, false);
 
-  // 8. Provider writes a Service Report / Pet Diary entry & marks Owner A's booking completed (+10 loyalty points).
+  // 8. Provider cannot write a service report before visit starts; once started, report & completion succeed (+10 loyalty points).
+  const earlyRep = await callFn("saveServiceReport", provider.idToken, {
+    bookingId: bookingAId,
+    mood: "Too early",
+  });
+  assert.equal(earlyRep.ok, false);
+  await db.doc(`bookings/${bookingAId}`).update({
+    "providerSnapshot.slotStartAt": admin.firestore.Timestamp.fromMillis(Date.now() - 60_000),
+  });
   const repRes = await callFn("saveServiceReport", provider.idToken, {
     bookingId: bookingAId,
     mood: "Happy",
