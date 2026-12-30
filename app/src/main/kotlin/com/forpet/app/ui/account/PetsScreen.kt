@@ -197,7 +197,7 @@ fun PetsScreen(
                     ForpetEmptyState(
                         Icons.Outlined.Pets,
                         "No pets added yet",
-                        "Add a companion to keep vaccine reminders, microchip info and a QR collar tag together.",
+                        message = "Add a companion to keep vaccine reminders, microchip info and a QR collar tag together.",
                         showPetDuo = true,
                     )
                 }
@@ -251,14 +251,23 @@ fun PetsScreen(
                                 IconButton(
                                     onClick = {
                                         scope.launch {
-                                            PetHealthPdfHelper.exportAndShare(
+                                            runCatching {
+                                                PetHealthPdfHelper.exportAndShare(
                                                 context = context,
                                                 pet = pet,
                                                 ownerName = ownerName,
                                                 ownerPhone = ownerPhone,
-                                            )
-                                            if (PlayReviewPromptHelper.recordPositiveMoment(context)) {
-                                                showReviewBanner = true
+                                                )
+                                            }.onSuccess {
+                                                if (PlayReviewPromptHelper.recordPositiveMoment(context)) {
+                                                    showReviewBanner = true
+                                                }
+                                            }.onFailure {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "Could not create the PDF. Please try again.",
+                                                    android.widget.Toast.LENGTH_SHORT,
+                                                ).show()
                                             }
                                         }
                                     },
@@ -284,14 +293,23 @@ fun PetsScreen(
                                 TextButton(
                                     onClick = {
                                         scope.launch {
-                                            PetHealthPdfHelper.exportAndShareCareHandover(
+                                            runCatching {
+                                                PetHealthPdfHelper.exportAndShareCareHandover(
                                                 context = context,
                                                 pet = pet,
                                                 ownerName = ownerName,
                                                 ownerPhone = ownerPhone,
-                                            )
-                                            if (PlayReviewPromptHelper.recordPositiveMoment(context)) {
-                                                showReviewBanner = true
+                                                )
+                                            }.onSuccess {
+                                                if (PlayReviewPromptHelper.recordPositiveMoment(context)) {
+                                                    showReviewBanner = true
+                                                }
+                                            }.onFailure {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "Could not create the PDF. Please try again.",
+                                                    android.widget.Toast.LENGTH_SHORT,
+                                                ).show()
                                             }
                                         }
                                     },
@@ -303,14 +321,23 @@ fun PetsScreen(
                                 TextButton(
                                     onClick = {
                                         scope.launch {
-                                            PetHealthPdfHelper.exportAndShareCollarSheet(
+                                            runCatching {
+                                                PetHealthPdfHelper.exportAndShareCollarSheet(
                                                 context = context,
                                                 pet = pet,
                                                 ownerName = ownerName,
                                                 ownerPhone = ownerPhone,
-                                            )
-                                            if (PlayReviewPromptHelper.recordPositiveMoment(context)) {
-                                                showReviewBanner = true
+                                                )
+                                            }.onSuccess {
+                                                if (PlayReviewPromptHelper.recordPositiveMoment(context)) {
+                                                    showReviewBanner = true
+                                                }
+                                            }.onFailure {
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    "Could not create the PDF. Please try again.",
+                                                    android.widget.Toast.LENGTH_SHORT,
+                                                ).show()
                                             }
                                         }
                                     },
@@ -447,7 +474,14 @@ fun PetsScreen(
                         icon = Icons.Outlined.Share,
                         onClick = {
                             scope.launch {
-                                ShareCardHelper.sharePetQrCard(context, pet, ownerName, ownerPhone)
+                                runCatching { ShareCardHelper.sharePetQrCard(context, pet, ownerName, ownerPhone) }
+                                    .onFailure {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Could not share the card. Please try again.",
+                                            android.widget.Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
                             }
                         },
                         modifier = Modifier.weight(1f),
@@ -457,9 +491,18 @@ fun PetsScreen(
                         icon = Icons.Outlined.Print,
                         onClick = {
                             scope.launch {
-                                PetHealthPdfHelper.exportAndShareCollarSheet(context, pet, ownerName, ownerPhone)
-                                if (PlayReviewPromptHelper.recordPositiveMoment(context)) {
-                                    showReviewBanner = true
+                                runCatching {
+                                    PetHealthPdfHelper.exportAndShareCollarSheet(context, pet, ownerName, ownerPhone)
+                                }.onSuccess {
+                                    if (PlayReviewPromptHelper.recordPositiveMoment(context)) {
+                                        showReviewBanner = true
+                                    }
+                                }.onFailure {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Could not create the PDF. Please try again.",
+                                        android.widget.Toast.LENGTH_SHORT,
+                                    ).show()
                                 }
                             }
                         },

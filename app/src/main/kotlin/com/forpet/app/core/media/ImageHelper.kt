@@ -3,8 +3,10 @@ package com.forpet.app.core.media
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
-import android.media.ExifInterface
+import android.os.Build
+import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import android.util.LruCache
@@ -12,7 +14,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -25,7 +29,9 @@ object ImageHelper {
     private val QUALITY_STEPS = intArrayOf(75, 60, 45, 35)
     private val DIMENSION_STEPS = intArrayOf(640, 480, 360)
 
-    private val bitmapCache = LruCache<String, ImageBitmap>(24)
+    private val bitmapCache = object : LruCache<String, ImageBitmap>(24 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap): Int = value.width * value.height * 4
+    }
 
     fun isValidPhotoDataUrl(dataUrl: String): Boolean {
         if (dataUrl.isEmpty()) return true
@@ -41,43 +47,61 @@ object ImageHelper {
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val resolver = context.contentResolver
+            val maxRawBytes = 20 * 1024 * 1024
+
+            // Read the picked URI once (Android Photo Picker / cloud URIs can fail on repeated opens).
+            val rawBytes = readUriBytesOnce(resolver, uri, maxRawBytes)
+                ?: error("Could not read selected image. Try picking a local JPG or PNG photo.")
 
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: error("Could not read selected image.")
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
 
             val srcWidth = bounds.outWidth
             val srcHeight = bounds.outHeight
-            require(srcWidth > 0 && srcHeight > 0) { "Selected file is not a valid image." }
-
-            val exifOrientation = resolver.openInputStream(uri)?.use { stream ->
-                runCatching {
-                    ExifInterface(stream).getAttributeInt(
-                        ExifInterface.TAG_ORIENTATION,
-                        ExifInterface.ORIENTATION_NORMAL,
-                    )
-                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
-            } ?: ExifInterface.ORIENTATION_NORMAL
-
             val targetCap = maxDimensionPx.coerceAtLeast(120)
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = computeSampleSize(srcWidth, srcHeight, targetCap)
-                inPreferredConfig = Bitmap.Config.ARGB_8888
-            }
 
-            val decoded = resolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: error("Could not decode selected image.")
+            val oriented: Bitmap = if (srcWidth > 0 && srcHeight > 0) {
+                val exifOrientation = runCatching {
+                    ByteArrayInputStream(rawBytes).use { stream ->
+                        ExifInterface(stream).getAttributeInt(
+                            ExifInterface.TAG_ORIENTATION,
+                            ExifInterface.ORIENTATION_NORMAL,
+                        )
+                    }
+                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
-            val oriented = try {
-                applyExifOrientation(decoded, exifOrientation)
-            } catch (t: Throwable) {
-                decoded.recycle()
-                throw t
-            }
-            if (oriented !== decoded) {
-                decoded.recycle()
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = computeSampleSize(srcWidth, srcHeight, targetCap)
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+                    ?: error("Could not decode selected image.")
+                val rotated = try {
+                    applyExifOrientation(decoded, exifOrientation)
+                } catch (t: Throwable) {
+                    decoded.recycle()
+                    throw t
+                }
+                if (rotated !== decoded) {
+                    decoded.recycle()
+                }
+                rotated
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                // Fallback for HEIC / AVIF / modern formats that BitmapFactory cannot parse on some devices.
+                val source = ImageDecoder.createSource(ByteBuffer.wrap(rawBytes))
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val maxDim = max(info.size.width, info.size.height)
+                    if (maxDim > targetCap) {
+                        val ratio = targetCap.toFloat() / maxDim.toFloat()
+                        decoder.setTargetSize(
+                            (info.size.width * ratio).roundToInt().coerceAtLeast(1),
+                            (info.size.height * ratio).roundToInt().coerceAtLeast(1),
+                        )
+                    }
+                }
+            } else {
+                error("Selected file is not a valid image.")
             }
 
             try {
@@ -134,6 +158,29 @@ object ImageHelper {
 
         bitmapCache.put(cacheKey, imageBitmap)
         imageBitmap
+    }
+
+    private fun readUriBytesOnce(
+        resolver: android.content.ContentResolver,
+        uri: Uri,
+        maxBytes: Int,
+    ): ByteArray? {
+        val stream = runCatching { resolver.openInputStream(uri) }.getOrNull()
+            ?: runCatching { resolver.openAssetFileDescriptor(uri, "r")?.createInputStream() }.getOrNull()
+            ?: return null
+        return stream.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                require(total <= maxBytes) { "Image file is too large (max 20 MB)." }
+                out.write(buf, 0, n)
+            }
+            out.toByteArray().takeIf { it.isNotEmpty() }
+        }
     }
 
     private fun computeSampleSize(width: Int, height: Int, targetMaxDim: Int): Int {

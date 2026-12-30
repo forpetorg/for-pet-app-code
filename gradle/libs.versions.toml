@@ -20,6 +20,7 @@ datastore = "1.1.4"
 maplibre = "13.8.1"
 materialIconsExtended = "1.7.8"
 zxing = "3.5.3"
+exifinterface = "1.4.1"
 playAppUpdate = "2.1.0"
 
 [libraries]
@@ -43,6 +44,7 @@ androidx-credentials-play-services = { module = "androidx.credentials:credential
 google-identity-googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
 maplibre-android = { module = "org.maplibre.gl:android-sdk", version.ref = "maplibre" }
 zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
+androidx-exifinterface = { module = "androidx.exifinterface:exifinterface", version.ref = "exifinterface" }
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
 firebase-auth = { module = "com.google.firebase:firebase-auth" }
 firebase-firestore = { module = "com.google.firebase:firebase-firestore" }

@@ -38,6 +38,7 @@ import com.forpet.app.data.repository.ThemeRepository
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -572,6 +573,15 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             launch {
+                val guestIds = themeRepository.guestSavedProviderIds.first()
+                if (guestIds.isNotEmpty()) {
+                    for (providerId in guestIds) {
+                        providerRepository.toggleSavedProvider(uid, providerId, false)
+                    }
+                    themeRepository.clearGuestSavedProviders()
+                }
+            }
+            launch {
                 providerRepository.observeSavedProviderIds(uid).collect { sync ->
                     if (sync is SyncState.Ready) {
                         _state.update { it.copy(savedProviderIds = sync.data) }
@@ -903,7 +913,7 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
                         if (freshProfile != null) {
                             _state.update { it.copy(profile = freshProfile) }
                         }
-                        val needsProfile = freshProfile?.phone.isNullOrBlank()
+                        val needsProfile = freshProfile != null && freshProfile.phone.isBlank()
                         toast("Signed in!")
                         onSuccess(needsProfile)
                     }
@@ -952,7 +962,7 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
                         if (freshProfile != null) {
                             _state.update { it.copy(profile = freshProfile) }
                         }
-                        val needsProfile = freshProfile?.phone.isNullOrBlank()
+                        val needsProfile = freshProfile != null && freshProfile.phone.isBlank()
                         onSuccess(needsProfile)
                     }
                     .onFailure {

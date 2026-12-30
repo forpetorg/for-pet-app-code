@@ -48,6 +48,10 @@ class ThemeRepository(private val context: Context) {
         prefs[guestSavedSetKey] ?: emptySet()
     }
 
+    suspend fun clearGuestSavedProviders() {
+        context.forpetDataStore.edit { prefs -> prefs.remove(guestSavedSetKey) }
+    }
+
     suspend fun toggleGuestSavedProvider(providerId: String) {
         context.forpetDataStore.edit { prefs ->
             val current = (prefs[guestSavedSetKey] ?: emptySet()).toMutableSet()

@@ -108,9 +108,12 @@ android {
   val isBundleTask = gradle.startParameter.taskNames.any {
     it.contains("bundle", ignoreCase = true)
   }
+  val isReleaseTask = gradle.startParameter.taskNames.any {
+    it.contains("release", ignoreCase = true)
+  }
   splits {
     abi {
-      isEnable = !isBundleTask
+      isEnable = isReleaseTask && !isBundleTask
       reset()
       include("arm64-v8a", "armeabi-v7a")
       isUniversalApk = false
@@ -159,6 +162,7 @@ dependencies {
 
   // On-device QR code generator for Pet QR ID tags (zero network/API keys)
   implementation(libs.zxing.core)
+  implementation(libs.androidx.exifinterface)
 
   // Firebase (Auth, Firestore, Cloud Functions)
   val firebaseBom = platform(libs.firebase.bom)

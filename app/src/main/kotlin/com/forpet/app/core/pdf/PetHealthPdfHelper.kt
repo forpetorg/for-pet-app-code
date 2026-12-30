@@ -54,7 +54,7 @@ object PetHealthPdfHelper {
         ownerPhone: String,
         dewormingDueDate: String = PetReminderHelper.getDewormingDueDate(context, pet.id),
     ) {
-        val file = withContext(Dispatchers.Default) {
+        val file = withContext(Dispatchers.IO) {
             val doc = PdfDocument()
             try {
                 val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
@@ -91,7 +91,7 @@ object PetHealthPdfHelper {
         ownerName: String,
         ownerPhone: String,
     ) {
-        val file = withContext(Dispatchers.Default) {
+        val file = withContext(Dispatchers.IO) {
             val doc = PdfDocument()
             try {
                 val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
@@ -127,7 +127,7 @@ object PetHealthPdfHelper {
         ownerPhone: String,
         dewormingDueDate: String = PetReminderHelper.getDewormingDueDate(context, pet.id),
     ) {
-        val file = withContext(Dispatchers.Default) {
+        val file = withContext(Dispatchers.IO) {
             val doc = PdfDocument()
             try {
                 val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()

@@ -283,7 +283,7 @@ class BookingRepository(
         val visibleLegacyPhone = if (
             status == BookingStatus.CONFIRMED &&
             !ownerPhoneHidden &&
-            (ownerPhoneExpiresAtMillis == null || ownerPhoneExpiresAtMillis > nowMillis)
+            (ownerPhoneExpiresAtMillis != null && ownerPhoneExpiresAtMillis > nowMillis)
         ) {
             rawOwnerPhone
         } else {

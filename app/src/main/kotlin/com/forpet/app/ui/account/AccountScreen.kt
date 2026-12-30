@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -108,7 +109,7 @@ fun AccountScreen(
     val vmOwner = LocalViewModelStoreOwner.current
     val vm: ForpetViewModel? = vmOwner?.let { viewModel(viewModelStoreOwner = it) }
     val semantic = LocalForpetColors.current
-    var deleteStep by remember { mutableStateOf(0) } // 0 = closed, 1 = first confirm, 2 = final confirm
+    var deleteStep by remember { mutableIntStateOf(0) } // 0 = closed, 1 = first confirm, 2 = final confirm
     var showSignOutConfirm by remember { mutableStateOf(false) }
     var hasNotifPermission by remember { mutableStateOf(ForpetNotificationHelper.hasPermission(context)) }
 

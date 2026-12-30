@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -74,11 +75,11 @@ internal fun MapLibreDirectoryMap(
     isRoadRoute: Boolean,
     mapStyle: MapStyleOption,
     recenterTrigger: Int,
+    modifier: Modifier = Modifier,
     reloadTrigger: Int = 0,
     onSelectPlace: (DirectoryPlace) -> Unit,
     onCameraMoved: (center: LatLng, zoom: Double) -> Unit = { _, _ -> },
     onMapLoadIssueChange: (String?) -> Unit = {},
-    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current

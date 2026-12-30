@@ -201,7 +201,16 @@ fun CommunityScreen(
                                                 safeDial(context, alert.contactPhone)
                                             }, modifier = Modifier.weight(1f))
                                             ForpetSecondaryButton("Share", icon = Icons.Outlined.Share, onClick = {
-                                                scope.launch { ShareCardHelper.shareLostPetCard(context, alert) }
+                                                scope.launch {
+                                                    runCatching { ShareCardHelper.shareLostPetCard(context, alert) }
+                                                        .onFailure {
+                                                            android.widget.Toast.makeText(
+                                                                context,
+                                                                "Could not share the card. Please try again.",
+                                                                android.widget.Toast.LENGTH_SHORT,
+                                                            ).show()
+                                                        }
+                                                }
                                             }, modifier = Modifier.weight(1f))
                                         }
                                         if (!isFound && alert.reporterUid == state.authUser?.uid) {
@@ -256,7 +265,16 @@ fun CommunityScreen(
                                                 safeDial(context, item.contactPhone)
                                             }, modifier = Modifier.weight(1f))
                                             ForpetSecondaryButton("Share", icon = Icons.Outlined.Share, onClick = {
-                                                scope.launch { ShareCardHelper.shareAdoptionCard(context, item) }
+                                                scope.launch {
+                                                    runCatching { ShareCardHelper.shareAdoptionCard(context, item) }
+                                                        .onFailure {
+                                                            android.widget.Toast.makeText(
+                                                                context,
+                                                                "Could not share the card. Please try again.",
+                                                                android.widget.Toast.LENGTH_SHORT,
+                                                            ).show()
+                                                        }
+                                                }
                                             }, modifier = Modifier.weight(1f))
                                         }
                                     }

@@ -273,14 +273,17 @@ class AuthRepository(
     }
 
     private suspend fun ensureUserDocument(user: FirebaseUser, fallbackName: String) {
-        val data = hashMapOf(
+        val data = hashMapOf<String, Any>(
             "name" to fallbackName.trim().ifBlank { "Pet Lover" }.take(80),
             "phone" to "",
-            "email" to (user.email.orEmpty()),
             "profileComplete" to false,
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp(),
         )
+        val email = user.email?.trim().orEmpty()
+        if (email.isNotEmpty()) {
+            data["email"] = email
+        }
         db.collection("users").document(user.uid).set(data, SetOptions.merge()).await()
     }
 

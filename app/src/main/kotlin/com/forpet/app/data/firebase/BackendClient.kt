@@ -78,7 +78,8 @@ object BackendClient {
     ): Map<String, Any?> {
         val baseUrl = BuildConfig.BACKEND_BASE_URL.trim().trimEnd('/')
         if (baseUrl.isEmpty()) {
-            val res = functions.getHttpsCallable(name).call(payload).await()
+            val functionName = if (name == "admin/reviewProvider") "adminReviewProvider" else name
+            val res = functions.getHttpsCallable(functionName).call(payload).await()
             @Suppress("UNCHECKED_CAST")
             return (res.getData() as? Map<String, Any?>) ?: emptyMap()
         }

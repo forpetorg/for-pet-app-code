@@ -32,6 +32,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -178,7 +179,7 @@ fun ForpetApp(
     val flexibleDownloaded = playUpdateHelper?.flexibleDownloaded?.collectAsStateWithLifecycle()?.value ?: false
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
-    var dismissedUpdateCode by rememberSaveable { mutableStateOf(0L) }
+    var dismissedUpdateCode by rememberSaveable { mutableLongStateOf(0L) }
     var dismissedAnnouncement by rememberSaveable { mutableStateOf("") }
     var showNotifPromptDialog by rememberSaveable { mutableStateOf(false) }
 

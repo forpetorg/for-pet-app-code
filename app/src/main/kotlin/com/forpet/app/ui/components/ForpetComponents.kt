@@ -940,11 +940,11 @@ fun ForpetDangerButton(
 fun ForpetEmptyState(
     icon: ImageVector,
     title: String,
+    modifier: Modifier = Modifier,
     message: String? = null,
     tintIndex: Int = 1,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
     showPuppy: Boolean = true,
     useCat: Boolean = false,
     showPetDuo: Boolean = false,
@@ -1376,8 +1376,8 @@ fun PhoneFieldWithCountryCode(
     onCountryCodeChange: (String) -> Unit,
     number: String,
     onNumberChange: (String) -> Unit,
-    errorText: String? = null,
     modifier: Modifier = Modifier,
+    errorText: String? = null,
 ) {
     val semantic = LocalForpetColors.current
     var expanded by remember { mutableStateOf(false) }

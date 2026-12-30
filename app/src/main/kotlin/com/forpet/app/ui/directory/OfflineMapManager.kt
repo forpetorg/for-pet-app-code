@@ -89,39 +89,44 @@ object OfflineMapManager {
     fun markPackDownloaded(context: Context, packId: String) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val updated = (prefs.getStringSet(KEY_DOWNLOADED_PACKS, emptySet()) ?: emptySet()) + packId
-        prefs.edit().putStringSet(KEY_DOWNLOADED_PACKS, updated).apply()
+        prefs.edit().putStringSet(KEY_DOWNLOADED_PACKS, updated).commit()
     }
 
     fun clearAllOfflineData(context: Context, onComplete: () -> Unit = {}) {
         val mainHandler = Handler(Looper.getMainLooper())
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .remove(KEY_DOWNLOADED_PACKS)
-            .apply()
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val finish: (Boolean) -> Unit = { failed ->
+            if (!failed) {
+                prefs.edit().remove(KEY_DOWNLOADED_PACKS).commit()
+            }
+            mainHandler.post(onComplete)
+        }
         val offlineManager = OfflineManager.getInstance(context)
         offlineManager.listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
             override fun onList(offlineRegions: Array<OfflineRegion>?) {
                 val regions = offlineRegions ?: emptyArray()
                 if (regions.isEmpty()) {
-                    mainHandler.post(onComplete)
+                    finish(false)
                     return
                 }
                 var remaining = regions.size
+                var anyFailed = false
                 for (region in regions) {
                     region.delete(object : OfflineRegion.OfflineRegionDeleteCallback {
                         override fun onDelete() {
-                            if (--remaining <= 0) mainHandler.post(onComplete)
+                            if (--remaining <= 0) finish(anyFailed)
                         }
 
                         override fun onError(error: String) {
-                            if (--remaining <= 0) mainHandler.post(onComplete)
+                            anyFailed = true
+                            if (--remaining <= 0) finish(anyFailed)
                         }
                     })
                 }
             }
 
             override fun onError(error: String) {
-                mainHandler.post(onComplete)
+                finish(true)
             }
         })
     }

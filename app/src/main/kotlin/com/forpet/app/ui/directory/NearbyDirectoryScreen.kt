@@ -173,7 +173,7 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
     var userLocation by remember { mutableStateOf<LatLng?>(null) }
     var hasLocationPermission by remember { mutableStateOf(hasAnyLocationPermission(context)) }
     var isLocating by remember { mutableStateOf(false) }
-    var recenterTrigger by remember { mutableStateOf(0) }
+    var recenterTrigger by remember { mutableIntStateOf(0) }
 
     // Route state (fetched only after user selects a specific shop/service)
     var routeInfo by remember { mutableStateOf<RouteInfo?>(null) }

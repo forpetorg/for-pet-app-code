@@ -596,6 +596,28 @@ fun ListingManagerScreen(
                                             )
                                         }
                                     }
+                                    val (refLabel, refPlaceholder, refHelp) = when (verificationIdType) {
+                                        VerificationIdType.GOVT_ID -> Triple(
+                                            "Masked ID / last 4 digits",
+                                            "e.g. XXXX-1234",
+                                            "Enter only the last 4 digits — never enter a full Aadhaar number.",
+                                        )
+                                        VerificationIdType.BUSINESS_REG -> Triple(
+                                            "Business registration number",
+                                            "e.g. UDYAM-TS-09-0012345",
+                                            "Enter your full business or shop registration number.",
+                                        )
+                                        VerificationIdType.PAN -> Triple(
+                                            "PAN number (10 characters)",
+                                            "e.g. ABCDE1234F",
+                                            "Enter your business or proprietor PAN (10 characters).",
+                                        )
+                                        VerificationIdType.GST -> Triple(
+                                            "GSTIN (15 characters)",
+                                            "e.g. 36ABCDE1234F1Z5",
+                                            "Enter your full 15-character GST registration number.",
+                                        )
+                                    }
                                     OutlinedTextField(
                                         value = verificationRefLast4,
                                         onValueChange = { raw ->
@@ -605,11 +627,9 @@ fun ListingManagerScreen(
                                                 error = null
                                             }
                                         },
-                                        label = { Text("Masked / last 4 digits or registration no.") },
-                                        placeholder = { Text("e.g. XXXX-1234 or REG-9087") },
-                                        supportingText = {
-                                            Text("Enter only the last 4 digits or registration reference — never enter a full Aadhaar number.")
-                                        },
+                                        label = { Text(refLabel) },
+                                        placeholder = { Text(refPlaceholder) },
+                                        supportingText = { Text(refHelp) },
                                         enabled = !isLocked,
                                         singleLine = true,
                                         shape = RoundedCornerShape(14.dp),

@@ -1,5 +1,6 @@
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
+import { getMessaging } from "firebase-admin/messaging";
 import {
   FieldValue,
   Timestamp,
@@ -27,6 +28,8 @@ const CHAT_ALLOWED_BOOKING_STATUSES = new Set([
   "completed",
 ]);
 
+const CHANNEL_BOOKINGS = "forpet_bookings";
+const CHANNEL_CHAT = "forpet_chat";
 const DEFAULT_DURATION_MINUTES = 30;
 const MAX_DURATION_MINUTES = 1440;
 const PHONE_GRACE_MS = 24 * 60 * 60 * 1000;
@@ -134,6 +137,63 @@ function requireNonEmptyString(value: unknown, fieldName: string): string {
     );
   }
   return value.trim();
+}
+
+
+function isStaffToken(token: Record<string, unknown> | undefined): boolean {
+  return Boolean(token && (token.staff === true || token.admin === true));
+}
+
+async function sendPushToUser(
+  targetUid: string,
+  title: string,
+  body: string,
+  bookingId?: string,
+  channelId: string = CHANNEL_BOOKINGS,
+  extraData?: Record<string, string>,
+): Promise<void> {
+  if (!targetUid) return;
+  try {
+    const snap = await db.collection("users").doc(targetUid).collection("fcmTokens").get();
+    if (snap.empty) return;
+    const docs = snap.docs
+      .map((d) => ({ ref: d.ref, token: d.get("token") }))
+      .filter(
+        (x): x is { ref: FirebaseFirestore.DocumentReference; token: string } =>
+          typeof x.token === "string" && x.token.length >= 20,
+      );
+    if (docs.length === 0) return;
+    const staleRefs: FirebaseFirestore.DocumentReference[] = [];
+    for (let i = 0; i < docs.length; i += 500) {
+      const chunk = docs.slice(i, i + 500);
+      const response = await getMessaging().sendEachForMulticast({
+        tokens: chunk.map((d) => d.token),
+        notification: { title, body },
+        data: {
+          title,
+          body,
+          channelId,
+          ...(bookingId ? { bookingId } : {}),
+          ...(extraData ?? {}),
+        },
+        android: { priority: "high", notification: { channelId, icon: "ic_stat_forpet" } },
+      });
+      response.responses.forEach((res, idx) => {
+        const code = res.error?.code;
+        if (
+          code === "messaging/registration-token-not-registered" ||
+          code === "messaging/invalid-registration-token"
+        ) {
+          staleRefs.push(chunk[idx].ref);
+        }
+      });
+    }
+    if (staleRefs.length > 0) {
+      await commitInChunks(staleRefs.map((ref) => (batch) => { batch.delete(ref); }));
+    }
+  } catch (err) {
+    console.error("sendPushToUser failed", err);
+  }
 }
 
 /**
@@ -440,6 +500,13 @@ export const createBookingRequest = onCall(async (request) => {
     });
   });
 
+  void sendPushToUser(
+    providerUid,
+    "New booking request",
+    "A pet owner requested one of your open slots. Tap to review.",
+    bookingRef.id,
+    CHANNEL_BOOKINGS,
+  );
   return { bookingId: bookingRef.id };
 });
 
@@ -455,14 +522,18 @@ export const confirmBooking = onCall(async (request) => {
 
   const bookingRef = db.collection("bookings").doc(bookingId);
   let autoDeclinedCount = 0;
+  let confirmedOwnerUid = "";
+  const autoDeclinedNotifications: Array<{ uid: string; bookingId: string }> = [];
 
   await db.runTransaction(async (tx) => {
     autoDeclinedCount = 0;
+    autoDeclinedNotifications.length = 0;
     const bookingSnap = await tx.get(bookingRef);
     if (!bookingSnap.exists) {
       throw new HttpsError("not-found", "Booking request not found.");
     }
     const booking = bookingSnap.data() as DocumentData;
+    confirmedOwnerUid = typeof booking.ownerUid === "string" ? booking.ownerUid : "";
     if (booking.providerUid !== providerUid) {
       throw new HttpsError(
         "permission-denied",
@@ -652,10 +723,32 @@ export const confirmBooking = onCall(async (request) => {
           updatedAt: now,
         });
         autoDeclinedCount += 1;
+        const declinedOwnerUid = typeof wData.ownerUid === "string" ? wData.ownerUid : "";
+        if (declinedOwnerUid.length > 0) {
+          autoDeclinedNotifications.push({ uid: declinedOwnerUid, bookingId: doc.id });
+        }
       }
     }
   });
 
+  if (confirmedOwnerUid.length > 0) {
+    void sendPushToUser(
+      confirmedOwnerUid,
+      "Booking confirmed",
+      "Your pet care booking is confirmed. Tap to view details and contact info.",
+      bookingId,
+      CHANNEL_BOOKINGS,
+    );
+  }
+  for (const item of autoDeclinedNotifications) {
+    void sendPushToUser(
+      item.uid,
+      "Time slot taken",
+      "Another booking was confirmed for that time slot. Tap to pick another time.",
+      item.bookingId,
+      CHANNEL_BOOKINGS,
+    );
+  }
   return { status: "confirmed", autoDeclinedCount };
 });
 
@@ -670,6 +763,7 @@ export const declineBooking = onCall(async (request) => {
   const reason = rawReason.slice(0, 240) || "The provider declined this request.";
 
   const bookingRef = db.collection("bookings").doc(bookingId);
+  let declinedOwnerUid = "";
 
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(bookingRef);
@@ -677,6 +771,7 @@ export const declineBooking = onCall(async (request) => {
       throw new HttpsError("not-found", "Booking request not found.");
     }
     const booking = snap.data() as DocumentData;
+    declinedOwnerUid = typeof booking.ownerUid === "string" ? booking.ownerUid : "";
     if (booking.providerUid !== providerUid) {
       throw new HttpsError(
         "permission-denied",
@@ -698,6 +793,9 @@ export const declineBooking = onCall(async (request) => {
     });
   });
 
+  if (declinedOwnerUid.length > 0) {
+    void sendPushToUser(declinedOwnerUid, "Booking declined", reason, bookingId, CHANNEL_BOOKINGS);
+  }
   return { status: "declined" };
 });
 
@@ -717,6 +815,8 @@ export const cancelBooking = onCall(async (request) => {
 
   const bookingRef = db.collection("bookings").doc(bookingId);
   let reopenedSlotsCount = 0;
+  let cancelledCounterpartyUid = "";
+  let cancelledByRole: string = "owner";
 
   await db.runTransaction(async (tx) => {
     reopenedSlotsCount = 0;
@@ -753,6 +853,10 @@ export const cancelBooking = onCall(async (request) => {
     }
 
     const cancelledBy: "owner" | "provider" = isOwner ? "owner" : "provider";
+    cancelledByRole = cancelledBy;
+    cancelledCounterpartyUid = isOwner
+      ? (typeof booking.providerUid === "string" ? booking.providerUid : "")
+      : (typeof booking.ownerUid === "string" ? booking.ownerUid : "");
     const slotIdsToReopen: string[] = [];
     if (Array.isArray(booking.blockedSlotIds) && booking.blockedSlotIds.length > 0) {
       for (const id of booking.blockedSlotIds) {
@@ -822,6 +926,17 @@ export const cancelBooking = onCall(async (request) => {
     tx.update(bookingRef, bookingUpdates);
   });
 
+  if (cancelledCounterpartyUid.length > 0) {
+    void sendPushToUser(
+      cancelledCounterpartyUid,
+      "Booking cancelled",
+      cancelledByRole === "provider"
+        ? "The provider cancelled this booking. Tap to pick another time."
+        : "The pet owner cancelled this booking.",
+      bookingId,
+      CHANNEL_BOOKINGS,
+    );
+  }
   return { status: "cancelled", reopenedSlotsCount };
 });
 
@@ -833,6 +948,7 @@ export const completeBooking = onCall(async (request) => {
   const bookingId = requireNonEmptyString(request.data?.bookingId, "bookingId");
 
   const bookingRef = db.collection("bookings").doc(bookingId);
+  let completedOwnerUid = "";
 
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(bookingRef);
@@ -840,6 +956,7 @@ export const completeBooking = onCall(async (request) => {
       throw new HttpsError("not-found", "Booking not found.");
     }
     const booking = snap.data() as DocumentData;
+    completedOwnerUid = typeof booking.ownerUid === "string" ? booking.ownerUid : "";
     if (booking.providerUid !== providerUid) {
       throw new HttpsError(
         "permission-denied",
@@ -882,6 +999,15 @@ export const completeBooking = onCall(async (request) => {
     }
   });
 
+  if (completedOwnerUid.length > 0) {
+    void sendPushToUser(
+      completedOwnerUid,
+      "Booking completed",
+      "Your booking is marked complete (+10 loyalty points). Tap to leave a review!",
+      bookingId,
+      CHANNEL_BOOKINGS,
+    );
+  }
   return { status: "completed" };
 });
 
@@ -954,6 +1080,8 @@ export const sendBookingMessage = onCall(async (request) => {
     : bookingRef.collection("messages").doc();
 
   let duplicate = false;
+  let chatRecipientUid = "";
+  let chatSenderName = "";
 
   await db.runTransaction(async (tx) => {
     const [bookingSnap, userSnap, existingMsgSnap] = await Promise.all([
@@ -1004,6 +1132,10 @@ export const sendBookingMessage = onCall(async (request) => {
         ? booking.providerSnapshot.businessName.trim()
         : "";
     const senderName = (userDocName || fallbackName || "forpet User").slice(0, 80);
+    chatSenderName = senderName;
+    chatRecipientUid = isOwner
+      ? (typeof booking.providerUid === "string" ? booking.providerUid : "")
+      : (typeof booking.ownerUid === "string" ? booking.ownerUid : "");
 
     tx.set(msgRef, {
       senderUid: uid,
@@ -1013,6 +1145,16 @@ export const sendBookingMessage = onCall(async (request) => {
     });
   });
 
+  if (!duplicate && chatRecipientUid.length > 0) {
+    void sendPushToUser(
+      chatRecipientUid,
+      chatSenderName || "New message",
+      text.slice(0, 140),
+      bookingId,
+      CHANNEL_CHAT,
+      { type: "chat" },
+    );
+  }
   return { messageId: msgRef.id, sent: true, duplicate };
 });
 
@@ -1088,9 +1230,11 @@ export const removeOpenTime = onCall(async (request) => {
     .collection("openTimes")
     .doc(slotId);
   let declinedCount = 0;
+  const removedSlotNotifications: Array<{ uid: string; bookingId: string }> = [];
 
   await db.runTransaction(async (tx) => {
     declinedCount = 0;
+    removedSlotNotifications.length = 0;
     const slotSnap = await tx.get(slotRef);
     if (!slotSnap.exists) {
       throw new HttpsError("not-found", "Time slot not found.");
@@ -1118,11 +1262,24 @@ export const removeOpenTime = onCall(async (request) => {
         updatedAt: now,
       });
       declinedCount += 1;
+      const ownerUid = doc.get("ownerUid");
+      if (typeof ownerUid === "string" && ownerUid.length > 0) {
+        removedSlotNotifications.push({ uid: ownerUid, bookingId: doc.id });
+      }
     }
 
     tx.delete(slotRef);
   });
 
+  for (const item of removedSlotNotifications) {
+    void sendPushToUser(
+      item.uid,
+      "Time slot removed",
+      "The provider removed this time slot. Tap to pick another available time.",
+      item.bookingId,
+      CHANNEL_BOOKINGS,
+    );
+  }
   return { removed: true, declinedCount };
 });
 
@@ -1290,6 +1447,12 @@ export const deleteAccount = onCall(async (request) => {
 
   const userRef = db.collection("users").doc(uid);
   const providerRef = db.collection("providers").doc(uid);
+  const deletionRef = db.collection("accountDeletions").doc(uid);
+  // Write a retry marker first so a failed final step leaves a clear pending state.
+  await deletionRef.set(
+    { uid, status: "pending", startedAt: FieldValue.serverTimestamp() },
+    { merge: true },
+  );
   const currentMs = Date.now();
 
   // 1. Cancel waiting/future-confirmed owner bookings, release slots, delete messages & anonymize history.
@@ -1460,15 +1623,390 @@ export const deleteAccount = onCall(async (request) => {
   rootBatch.delete(userRef);
   await rootBatch.commit();
 
-  // 4. Delete Firebase Auth record.
+  // 4. Delete Firebase Auth record. Account data is already removed at this point.
   try {
     await getAuth().deleteUser(uid);
   } catch (err: unknown) {
     const code = (err as { code?: string } | null)?.code;
     if (code !== "auth/user-not-found") {
-      throw err;
+      throw new HttpsError(
+        "internal",
+        "Your account data was removed, but sign-in could not be closed yet. Please retry deletion.",
+      );
     }
   }
+  await deletionRef.delete();
 
   return { deleted: true };
+});
+
+/**
+ * Admin/staff review of a provider listing (approve or reject).
+ * Mirrors the Express /api/admin/reviewProvider route.
+ */
+export const adminReviewProvider = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  if (!isStaffToken(request.auth?.token as Record<string, unknown> | undefined)) {
+    throw new HttpsError(
+      "permission-denied",
+      "Staff or admin privileges are required to review provider listings.",
+    );
+  }
+  const providerUid = requireNonEmptyString(request.data?.providerUid, "providerUid");
+  const decision = request.data?.decision;
+  if (decision !== "approved" && decision !== "rejected") {
+    throw new HttpsError("invalid-argument", "Decision must be either 'approved' or 'rejected'.");
+  }
+  const cleanReason =
+    typeof request.data?.reason === "string" ? request.data.reason.trim().slice(0, 240) : "";
+  const rejectionReason =
+    decision === "approved"
+      ? ""
+      : cleanReason || "Listing did not meet verification requirements.";
+
+  const providerRef = db.collection("providers").doc(providerUid);
+  const verificationRef = providerRef.collection("private").doc("verification");
+  const declinedWaitingNotifications: Array<{ uid: string; bookingId: string }> = [];
+  const cancelledConfirmedNotifications: Array<{ uid: string; bookingId: string }> = [];
+
+  await db.runTransaction(async (tx) => {
+    declinedWaitingNotifications.length = 0;
+    cancelledConfirmedNotifications.length = 0;
+    const waitingQuery = db
+      .collection("bookings")
+      .where("providerUid", "==", providerUid)
+      .where("status", "==", "waiting");
+    const confirmedQuery = db
+      .collection("bookings")
+      .where("providerUid", "==", providerUid)
+      .where("status", "==", "confirmed");
+    const [providerSnap, verificationSnap, waitingSnap, confirmedSnap] = await Promise.all([
+      tx.get(providerRef),
+      tx.get(verificationRef),
+      decision === "rejected" ? tx.get(waitingQuery) : Promise.resolve(null),
+      decision === "rejected" ? tx.get(confirmedQuery) : Promise.resolve(null),
+    ]);
+    if (!providerSnap.exists) {
+      throw new HttpsError("not-found", "Provider listing not found.");
+    }
+    if (decision === "approved" && !verificationSnap.exists) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Cannot approve a provider listing without verification details.",
+      );
+    }
+
+    const currentMs = Date.now();
+    const futureConfirmedDocs = (confirmedSnap?.docs ?? []).filter((cDoc) => {
+      const startMs = toMillis(cDoc.get("providerSnapshot")?.slotStartAt);
+      return startMs === null || startMs > currentMs;
+    });
+
+    const slotRefById = new Map<string, FirebaseFirestore.DocumentReference>();
+    for (const cDoc of futureConfirmedDocs) {
+      const slotIds = Array.isArray(cDoc.get("bookedSlotIds"))
+        ? (cDoc.get("bookedSlotIds") as string[])
+        : [];
+      const primarySlotId = cDoc.get("slotId");
+      for (const sid of [...slotIds, ...(typeof primarySlotId === "string" ? [primarySlotId] : [])]) {
+        if (sid && !slotRefById.has(sid)) {
+          slotRefById.set(sid, providerRef.collection("openTimes").doc(sid));
+        }
+      }
+    }
+    const slotSnaps =
+      slotRefById.size > 0
+        ? await Promise.all([...slotRefById.values()].map((ref) => tx.get(ref)))
+        : [];
+
+    const now = FieldValue.serverTimestamp();
+    tx.update(providerRef, {
+      approvalStatus: decision,
+      isActive: decision === "approved",
+      rejectionReason,
+      updatedAt: now,
+    });
+    if (verificationSnap.exists) {
+      tx.update(verificationRef, {
+        decision,
+        rejectionReason,
+        reviewedByUid: uid,
+        reviewedAt: now,
+      });
+    }
+    if (waitingSnap && !waitingSnap.empty) {
+      for (const wDoc of waitingSnap.docs) {
+        tx.update(wDoc.ref, {
+          status: "declined",
+          declineReason: "This provider listing is no longer approved for bookings.",
+          respondedAt: now,
+          updatedAt: now,
+        });
+        const ownerUid = wDoc.get("ownerUid");
+        if (typeof ownerUid === "string" && ownerUid.length > 0) {
+          declinedWaitingNotifications.push({ uid: ownerUid, bookingId: wDoc.id });
+        }
+      }
+    }
+    for (const cDoc of futureConfirmedDocs) {
+      tx.delete(cDoc.ref.collection("private").doc("contact"));
+      tx.update(cDoc.ref, {
+        status: "cancelled",
+        cancelledBy: "provider",
+        cancelReason: "This provider listing is no longer approved for bookings.",
+        ownerPhone: FieldValue.delete(),
+        ownerPhoneExpiresAt: FieldValue.delete(),
+        cancelledAt: now,
+        updatedAt: now,
+      });
+      const ownerUid = cDoc.get("ownerUid");
+      if (typeof ownerUid === "string" && ownerUid.length > 0) {
+        cancelledConfirmedNotifications.push({ uid: ownerUid, bookingId: cDoc.id });
+      }
+    }
+    for (const slotSnap of slotSnaps) {
+      if (slotSnap.exists && slotSnap.get("status") === "booked") {
+        tx.update(slotSnap.ref, { status: "open", updatedAt: now });
+      }
+    }
+    tx.set(db.collection("adminAuditLogs").doc(), {
+      action: "provider_review",
+      actorUid: uid,
+      providerUid,
+      decision,
+      reason: rejectionReason,
+      createdAt: now,
+    });
+  });
+
+  void sendPushToUser(
+    providerUid,
+    decision === "approved" ? "Listing approved" : "Listing needs updates",
+    decision === "approved"
+      ? "Your provider listing has been approved and is now live on forpet."
+      : rejectionReason,
+    undefined,
+    CHANNEL_BOOKINGS,
+    { type: "provider_review" },
+  );
+  for (const item of declinedWaitingNotifications) {
+    void sendPushToUser(
+      item.uid,
+      "Booking request declined",
+      "This provider listing is no longer approved for bookings.",
+      item.bookingId,
+      CHANNEL_BOOKINGS,
+    );
+  }
+  for (const item of cancelledConfirmedNotifications) {
+    void sendPushToUser(
+      item.uid,
+      "Confirmed booking cancelled",
+      "This provider listing is no longer approved for bookings.",
+      item.bookingId,
+      CHANNEL_BOOKINGS,
+    );
+  }
+  return { providerUid, approvalStatus: decision };
+});
+
+/**
+ * Moves a waiting or confirmed booking to another open slot atomically.
+ * Mirrors the Express /api/rescheduleBooking route.
+ */
+export const rescheduleBooking = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const bookingId = requireNonEmptyString(request.data?.bookingId, "bookingId");
+  const newSlotId = requireNonEmptyString(request.data?.newSlotId, "newSlotId");
+  const bookingRef = db.collection("bookings").doc(bookingId);
+  let notifyUid = "";
+  let newTimeLabel = "";
+  let newDateKey = "";
+
+  await db.runTransaction(async (tx) => {
+    const bookingSnap = await tx.get(bookingRef);
+    if (!bookingSnap.exists) {
+      throw new HttpsError("not-found", "Booking not found.");
+    }
+    const booking = bookingSnap.data() as DocumentData;
+    const isOwner = booking.ownerUid === uid;
+    const isProvider = booking.providerUid === uid;
+    if (!isOwner && !isProvider) {
+      throw new HttpsError("permission-denied", "Only booking participants can reschedule.");
+    }
+    if (booking.status !== "waiting" && booking.status !== "confirmed") {
+      throw new HttpsError(
+        "failed-precondition",
+        "Only waiting or confirmed bookings can be rescheduled.",
+      );
+    }
+    if (booking.slotId === newSlotId) {
+      throw new HttpsError("invalid-argument", "Choose a different time slot.");
+    }
+
+    const providerRef = db.collection("providers").doc(booking.providerUid);
+    const newSlotRef = providerRef.collection("openTimes").doc(newSlotId);
+    const oldSlotIds: string[] = Array.isArray(booking.blockedSlotIds)
+      ? booking.blockedSlotIds
+      : typeof booking.slotId === "string" && booking.slotId.length > 0
+        ? [booking.slotId]
+        : [];
+    const oldSlotRefs = oldSlotIds.map((id) => providerRef.collection("openTimes").doc(id));
+    const confirmedQuery = db
+      .collection("bookings")
+      .where("providerUid", "==", booking.providerUid)
+      .where("status", "==", "confirmed");
+
+    const [newSlotSnap, confirmedSnap, ...oldSlotSnaps] = await Promise.all([
+      tx.get(newSlotRef),
+      tx.get(confirmedQuery),
+      ...oldSlotRefs.map((r) => tx.get(r)),
+    ]);
+
+    if (!newSlotSnap.exists || newSlotSnap.get("status") !== "open") {
+      throw new HttpsError("failed-precondition", "The selected new slot is not available.");
+    }
+    const newStartMs = toMillis(newSlotSnap.get("startAt"));
+    if (newStartMs === null || newStartMs <= Date.now()) {
+      throw new HttpsError("failed-precondition", "The new slot must be in the future.");
+    }
+
+    const durationMinutes =
+      typeof booking.serviceSnapshot?.durationMinutes === "number"
+        ? booking.serviceSnapshot.durationMinutes
+        : DEFAULT_DURATION_MINUTES;
+    const newEndMs = newStartMs + durationMinutes * 60_000;
+    const now = FieldValue.serverTimestamp();
+    const otherConfirmed = confirmedSnap.docs.map((d) => ({ id: d.id, data: d.data() }));
+
+    if (booking.status === "confirmed") {
+      for (const oldSnap of oldSlotSnaps) {
+        if (!oldSnap.exists || oldSnap.get("status") !== "booked") continue;
+        const oldStartMs = toMillis(oldSnap.get("startAt"));
+        if (
+          oldStartMs !== null &&
+          !isSlotCoveredByOtherConfirmedBooking(oldSnap.id, oldStartMs, otherConfirmed, bookingId)
+        ) {
+          tx.update(oldSnap.ref, { status: "open", updatedAt: now });
+        }
+      }
+      tx.update(newSlotRef, { status: "booked", updatedAt: now });
+    }
+
+    newDateKey = String(newSlotSnap.get("dateKey") ?? "");
+    newTimeLabel = String(newSlotSnap.get("timeLabel") ?? "");
+    const prevProviderSnap = (booking.providerSnapshot as Record<string, unknown> | undefined) ?? {};
+    tx.update(bookingRef, {
+      slotId: newSlotId,
+      blockedSlotIds: booking.status === "confirmed" ? [newSlotId] : [],
+      providerSnapshot: {
+        ...prevProviderSnap,
+        slotDateKey: newDateKey,
+        slotTimeLabel: newTimeLabel,
+        slotStartAt: Timestamp.fromMillis(newStartMs),
+        slotEndAt: Timestamp.fromMillis(newEndMs),
+      },
+      rescheduledBy: isOwner ? "owner" : "provider",
+      rescheduledAt: now,
+      updatedAt: now,
+    });
+    notifyUid = isOwner ? booking.providerUid : booking.ownerUid;
+  });
+
+  if (notifyUid) {
+    void sendPushToUser(
+      notifyUid,
+      "Booking rescheduled",
+      `Moved to ${newDateKey} · ${newTimeLabel}.`,
+      bookingId,
+      CHANNEL_BOOKINGS,
+    );
+  }
+  return { bookingId, newSlotId, dateKey: newDateKey, timeLabel: newTimeLabel };
+});
+
+/**
+ * User data portability export (DPDP Act friendly JSON snapshot).
+ * Mirrors the Express /api/exportAccountData route.
+ */
+export const exportAccountData = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const userRef = db.collection("users").doc(uid);
+  const [userSnap, petsSnap, ownerBookingsSnap, providerBookingsSnap, lostSnap, adoptSnap, ticketsSnap] =
+    await Promise.all([
+      userRef.get(),
+      userRef.collection("pets").get(),
+      db.collection("bookings").where("ownerUid", "==", uid).get(),
+      db.collection("bookings").where("providerUid", "==", uid).get(),
+      db.collection("lostPets").where("reporterUid", "==", uid).get(),
+      db.collection("adoptions").where("posterUid", "==", uid).get(),
+      db.collection("supportTickets").where("reporterUid", "==", uid).get(),
+    ]);
+
+  const stripPhoto = (obj: Record<string, unknown>) => {
+    const copy = { ...obj };
+    if (typeof copy.photoDataUrl === "string" && copy.photoDataUrl.length > 0) {
+      copy.photoDataUrl = "[omitted-in-json-export]";
+    }
+    return copy;
+  };
+
+  return {
+    exportedAtIso: new Date(Date.now()).toISOString(),
+    uid,
+    profile: userSnap.exists ? stripPhoto(userSnap.data() as Record<string, unknown>) : null,
+    pets: petsSnap.docs.map((d) => ({ id: d.id, ...stripPhoto(d.data() as Record<string, unknown>) })),
+    ownerBookings: ownerBookingsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+    providerBookings: providerBookingsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+    lostPets: lostSnap.docs.map((d) => ({ id: d.id, ...stripPhoto(d.data() as Record<string, unknown>) })),
+    adoptions: adoptSnap.docs.map((d) => ({ id: d.id, ...stripPhoto(d.data() as Record<string, unknown>) })),
+    supportTickets: ticketsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+  };
+});
+
+/**
+ * Transaction-safe loyalty points redemption into a voucher code.
+ * Mirrors the Express /api/redeemLoyaltyPoints route.
+ */
+export const redeemLoyaltyPoints = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const rawPoints = typeof request.data?.points === "number" ? Math.round(request.data.points) : 50;
+  if (rawPoints < 50 || rawPoints % 50 !== 0) {
+    throw new HttpsError("invalid-argument", "Points must be a multiple of 50 (minimum 50).");
+  }
+  const discountInr = rawPoints;
+  const userRef = db.collection("users").doc(uid);
+  const voucherRef = userRef.collection("vouchers").doc();
+  const code = `FP-${voucherRef.id.slice(0, 6).toUpperCase()}`;
+
+  let remainingPoints = 0;
+  await db.runTransaction(async (tx) => {
+    const userSnap = await tx.get(userRef);
+    if (!userSnap.exists) {
+      throw new HttpsError("not-found", "User profile not found.");
+    }
+    const currentPoints =
+      typeof userSnap.get("loyaltyPoints") === "number" ? userSnap.get("loyaltyPoints") : 0;
+    if (currentPoints < rawPoints) {
+      throw new HttpsError(
+        "failed-precondition",
+        `Not enough loyalty points. You have ${currentPoints}.`,
+      );
+    }
+    remainingPoints = currentPoints - rawPoints;
+    const now = FieldValue.serverTimestamp();
+    tx.update(userRef, {
+      loyaltyPoints: remainingPoints,
+      updatedAt: now,
+    });
+    tx.set(voucherRef, {
+      code,
+      pointsSpent: rawPoints,
+      discountInr,
+      status: "active",
+      createdAt: now,
+    });
+  });
+
+  return { code, pointsSpent: rawPoints, discountInr, remainingPoints };
 });
