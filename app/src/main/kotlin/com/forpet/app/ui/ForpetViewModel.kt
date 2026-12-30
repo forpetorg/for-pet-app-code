@@ -464,11 +464,12 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
                             }
                             if (listing != null) {
                                 val ver = providerRepository.fetchVerification(uid)
+                                val proofs = providerRepository.fetchVerificationProofs(uid).getOrDefault(emptyList())
                                 if (_state.value.authUser?.uid == uid) {
-                                    _state.update { it.copy(myVerification = ver) }
+                                    _state.update { it.copy(myVerification = ver, myVerificationProofs = proofs) }
                                 }
                             } else {
-                                _state.update { it.copy(myVerification = null) }
+                                _state.update { it.copy(myVerification = null, myVerificationProofs = emptyList()) }
                             }
                         }
                         is SyncState.Error -> {

@@ -49,21 +49,26 @@ object PlayReviewPromptHelper {
     }
 
     fun markRatedAndOpenStore(context: Context) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putBoolean(KEY_RATED, true)
-            .putLong(KEY_LAST_PROMPT_AT, System.currentTimeMillis())
-            .apply()
         val pkg = context.packageName
+        var opened = false
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")))
+            opened = true
         } catch (_: ActivityNotFoundException) {
             try {
                 context.startActivity(
                     Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")),
                 )
+                opened = true
             } catch (_: ActivityNotFoundException) {
                 Toast.makeText(context, "Could not open Play Store on this device.", Toast.LENGTH_LONG).show()
             }
+        }
+        if (opened) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putBoolean(KEY_RATED, true)
+                .putLong(KEY_LAST_PROMPT_AT, System.currentTimeMillis())
+                .apply()
         }
     }
 

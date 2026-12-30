@@ -290,13 +290,14 @@ fun ListingManagerScreen(
                 proofError = "You can upload up to 5 proof photos per request."
                 return@rememberLauncherForActivityResult
             }
+            val capturedLabel = selectedProofLabel
             proofError = null
             isEncodingProof = true
             proofScope.launch {
                 val res = ImageHelper.encodeUriToJpegDataUrl(context, uri)
                 isEncodingProof = false
                 res.onSuccess { dataUrl ->
-                    pendingProofs.add(selectedProofLabel to dataUrl)
+                    pendingProofs.add(capturedLabel to dataUrl)
                 }.onFailure { err ->
                     proofError = err.localizedMessage ?: "Could not load proof photo."
                 }
@@ -683,6 +684,7 @@ fun ListingManagerScreen(
                                             listOf("Shop License", "Business Reg", "Vet Certificate", "Address Proof", "Masked ID").forEach { lbl ->
                                                 FilterChip(
                                                     selected = selectedProofLabel == lbl,
+                                                    enabled = !state.isBusy,
                                                     onClick = { selectedProofLabel = lbl },
                                                     label = { Text(lbl) },
                                                 )
@@ -691,7 +693,7 @@ fun ListingManagerScreen(
                                         ForpetSecondaryButton(
                                             text = if (isEncodingProof) "Compressing photo..." else "Add proof photo ($selectedProofLabel)",
                                             icon = Icons.Outlined.Add,
-                                            enabled = !isEncodingProof && (pendingProofs.size + state.myVerificationProofs.size) < 5,
+                                            enabled = !state.isBusy && !isEncodingProof && (pendingProofs.size + state.myVerificationProofs.size) < 5,
                                             onClick = {
                                                 proofPicker.launch(
                                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
@@ -779,8 +781,12 @@ fun ListingManagerScreen(
                                     add("Cover photo" to photoDataUrl.isNotBlank())
                                     add("Document proof" to hasProof)
                                     if (listing != null) {
+                                        val nowMs = System.currentTimeMillis()
+                                        val hasFutureOpenSlot = state.myOpenTimes.any {
+                                            !it.isBooked && (it.startAtMillis <= 0L || it.startAtMillis > nowMs)
+                                        }
                                         add("At least 1 service" to state.myServices.isNotEmpty())
-                                        add("At least 1 open time slot" to state.myOpenTimes.isNotEmpty())
+                                        add("Future open time slot" to hasFutureOpenSlot)
                                     }
                                 }
                                 val missingCount = checklistItems.count { !it.second }
@@ -856,8 +862,8 @@ fun ListingManagerScreen(
                                             error = "Upload at least one verification document proof before sending."
                                         listing != null && state.myServices.isEmpty() ->
                                             error = "Add at least one service in the Services tab before resending."
-                                        listing != null && state.myOpenTimes.isEmpty() ->
-                                            error = "Add at least one open time slot in Open Times before resending."
+                                        listing != null && state.myOpenTimes.none { !it.isBooked && (it.startAtMillis <= 0L || it.startAtMillis > System.currentTimeMillis()) } ->
+                                            error = "Add at least one future open time slot in Open Times before resending."
                                         vm != null -> vm.saveListing(
                                             businessName = name,
                                             description = desc,
