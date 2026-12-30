@@ -658,6 +658,12 @@ fun ProviderCard(
                     }
                     if (provider.isExample) {
                         ExamplePill()
+                    } else if (!isOutOfService) {
+                        StatusPill(
+                            text = "Booking allowed",
+                            fg = semantic.confirmedFg,
+                            bg = semantic.confirmedBg,
+                        )
                     }
                 }
 
@@ -761,6 +767,14 @@ fun ProviderCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (!isOutOfService && !provider.isExample) {
+                    Text(
+                        text = "Request can be proceeded with · no guarantee of service until confirmed.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = semantic.confirmedFg,
                     )
                 }
 

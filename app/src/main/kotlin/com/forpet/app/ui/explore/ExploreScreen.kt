@@ -595,126 +595,158 @@ fun ExploreScreen(
                                 }
                             }
 
-                            if (filtered.isEmpty()) {
-                                val directoryFallback = if (savedOnly) {
-                                    emptyList()
-                                } else {
-                                    filterDirectoryFallback(
-                                        query = state.searchQuery,
-                                        serviceFilter = state.selectedServiceFilter,
-                                        userLocation = state.userLocation,
-                                    )
+                            val directoryFallback = if (savedOnly) {
+                                emptyList()
+                            } else {
+                                filterDirectoryFallback(
+                                    query = state.searchQuery,
+                                    serviceFilter = state.selectedServiceFilter,
+                                    userLocation = state.userLocation,
+                                )
+                            }
+
+                            if (filtered.isNotEmpty()) {
+                                item(key = "bookable-providers-header") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Bookable providers (${filtered.size})",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onBackground,
+                                            )
+                                            Text(
+                                                text = "Booking allowed — request can be sent, service is not guaranteed until confirmed.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        StatusPill(
+                                            text = "Booking allowed",
+                                            fg = semantic.confirmedFg,
+                                            bg = semantic.confirmedBg,
+                                        )
+                                    }
                                 }
-                                if (directoryFallback.isNotEmpty()) {
-                                    item(key = "directory-fallback-header") {
-                                        ForpetCard {
-                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                Text(
-                                                    text = "Bookable providers are onboarding soon",
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    color = MaterialTheme.colorScheme.onSurface,
+                                if (twoColumns) {
+                                    val rows = filtered.chunked(2)
+                                    items(rows, key = { it.joinToString("-") { p -> p.id } }) { pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
+                                        ) {
+                                            pair.forEach { provider ->
+                                                ProviderCard(
+                                                    provider = provider,
+                                                    isSaved = provider.id in state.savedProviderIds,
+                                                    onToggleSaved = { onToggleSaved(provider.id) },
+                                                    onClick = { onOpenProvider(provider.id) },
+                                                    distanceKm = Formatters.providerDistanceKm(provider, state.userLocation),
+                                                    modifier = Modifier.weight(1f),
                                                 )
-                                                Text(
-                                                    text = "Showing ${directoryFallback.size} nearby Hyderabad clinics, stores & groomers (call or directions — not booked in-app).",
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    ForpetPrimaryButton(
-                                                        text = "Open Map",
-                                                        icon = Icons.Outlined.Map,
-                                                        onClick = onOpenNearby,
-                                                        modifier = Modifier.weight(1f),
-                                                    )
-                                                    ForpetSecondaryButton(
-                                                        text = "Refresh",
-                                                        onClick = onRefresh,
-                                                        modifier = Modifier.weight(1f),
-                                                    )
-                                                }
+                                            }
+                                            if (pair.size == 1) {
+                                                Spacer(modifier = Modifier.weight(1f))
                                             }
                                         }
                                     }
-                                    items(directoryFallback.take(12), key = { "dir-${it.id}" }) { place ->
-                                        val km = state.userLocation?.let {
-                                            Formatters.haversineDistanceKm(it.lat, it.lng, place.lat, place.lng)
-                                        }
-                                        DirectoryFallbackCard(
-                                            place = place,
-                                            distanceLabel = Formatters.formatDistanceKm(km),
-                                            onCall = { phone -> safeExploreDial(context, phone) },
-                                            onDirections = { safeExploreMaps(context, it) },
-                                        )
-                                    }
                                 } else {
-                                    item {
-                                        val hasActiveFilters = state.searchQuery.isNotBlank() || state.selectedServiceFilter != null
-                                        val emptyTitle = when {
-                                            savedOnly -> "No saved providers yet"
-                                            state.searchQuery.isNotBlank() ->
-                                                "No providers in \"${state.searchQuery.trim()}\" yet"
-                                            !hasActiveFilters -> "No providers in your area yet"
-                                            else -> "No providers match this filter"
-                                        }
-                                        val emptyMessage = if (savedOnly) {
-                                            "Tap the heart on a provider to save it here."
-                                        } else {
-                                            "Try another area or filter."
-                                        }
-                                        ForpetEmptyState(
-                                            icon = if (savedOnly) Icons.Outlined.LocationOn else Icons.Outlined.Search,
-                                            title = emptyTitle,
-                                            showPuppy = savedOnly || searchFocused,
-                                            message = emptyMessage,
-                                            tintIndex = if (savedOnly) 4 else 1,
-                                            actionLabel = when {
-                                                savedOnly -> null
-                                                hasActiveFilters -> "Clear filters"
-                                                else -> "Refresh"
-                                            },
-                                            onAction = when {
-                                                savedOnly -> null
-                                                hasActiveFilters -> {
-                                                    {
-                                                        onSearchChange("")
-                                                        onFilterChange(null)
-                                                    }
-                                                }
-                                                else -> onRefresh
-                                            },
+                                    items(filtered, key = { it.id }) { provider ->
+                                        ProviderCard(
+                                            provider = provider,
+                                            isSaved = provider.id in state.savedProviderIds,
+                                            onToggleSaved = { onToggleSaved(provider.id) },
+                                            onClick = { onOpenProvider(provider.id) },
+                                            distanceKm = Formatters.providerDistanceKm(provider, state.userLocation),
                                         )
                                     }
                                 }
-                            } else if (twoColumns) {
-                                val rows = filtered.chunked(2)
-                                items(rows, key = { it.joinToString("-") { p -> p.id } }) { pair ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
-                                    ) {
-                                        pair.forEach { provider ->
-                                            ProviderCard(
-                                                provider = provider,
-                                                isSaved = provider.id in state.savedProviderIds,
-                                                onToggleSaved = { onToggleSaved(provider.id) },
-                                                onClick = { onOpenProvider(provider.id) },
-                                                distanceKm = Formatters.providerDistanceKm(provider, state.userLocation),
-                                                modifier = Modifier.weight(1f),
+                            }
+
+                            if (directoryFallback.isNotEmpty()) {
+                                item(key = "directory-fallback-header") {
+                                    ForpetCard {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            Text(
+                                                text = if (filtered.isEmpty()) {
+                                                    "Bookable providers are onboarding soon"
+                                                } else {
+                                                    "More nearby clinics, stores & groomers"
+                                                },
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
                                             )
-                                        }
-                                        if (pair.size == 1) {
-                                            Spacer(modifier = Modifier.weight(1f))
+                                            Text(
+                                                text = "Showing ${directoryFallback.size} nearby Hyderabad clinics, stores & groomers (call or directions — not booked in-app).",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                ForpetPrimaryButton(
+                                                    text = "Open Map",
+                                                    icon = Icons.Outlined.Map,
+                                                    onClick = onOpenNearby,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                ForpetSecondaryButton(
+                                                    text = "Refresh",
+                                                    onClick = onRefresh,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                            } else {
-                                items(filtered, key = { it.id }) { provider ->
-                                    ProviderCard(
-                                        provider = provider,
-                                        isSaved = provider.id in state.savedProviderIds,
-                                        onToggleSaved = { onToggleSaved(provider.id) },
-                                        onClick = { onOpenProvider(provider.id) },
-                                        distanceKm = Formatters.providerDistanceKm(provider, state.userLocation),
+                                items(directoryFallback.take(12), key = { "dir-${it.id}" }) { place ->
+                                    val km = state.userLocation?.let {
+                                        Formatters.haversineDistanceKm(it.lat, it.lng, place.lat, place.lng)
+                                    }
+                                    DirectoryFallbackCard(
+                                        place = place,
+                                        distanceLabel = Formatters.formatDistanceKm(km),
+                                        onCall = { phone -> safeExploreDial(context, phone) },
+                                        onDirections = { safeExploreMaps(context, it) },
+                                    )
+                                }
+                            } else if (filtered.isEmpty()) {
+                                item {
+                                    val hasActiveFilters = state.searchQuery.isNotBlank() || state.selectedServiceFilter != null
+                                    val emptyTitle = when {
+                                        savedOnly -> "No saved providers yet"
+                                        state.searchQuery.isNotBlank() ->
+                                            "No providers in \"${state.searchQuery.trim()}\" yet"
+                                        !hasActiveFilters -> "No providers in your area yet"
+                                        else -> "No providers match this filter"
+                                    }
+                                    val emptyMessage = if (savedOnly) {
+                                        "Tap the heart on a provider to save it here."
+                                    } else {
+                                        "Try another area or filter."
+                                    }
+                                    ForpetEmptyState(
+                                        icon = if (savedOnly) Icons.Outlined.LocationOn else Icons.Outlined.Search,
+                                        title = emptyTitle,
+                                        showPuppy = savedOnly || searchFocused,
+                                        message = emptyMessage,
+                                        tintIndex = if (savedOnly) 4 else 1,
+                                        actionLabel = when {
+                                            savedOnly -> null
+                                            hasActiveFilters -> "Clear filters"
+                                            else -> "Refresh"
+                                        },
+                                        onAction = when {
+                                            savedOnly -> null
+                                            hasActiveFilters -> {
+                                                {
+                                                    onSearchChange("")
+                                                    onFilterChange(null)
+                                                }
+                                            }
+                                            else -> onRefresh
+                                        },
                                     )
                                 }
                             }
