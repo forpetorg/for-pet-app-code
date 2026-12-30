@@ -223,8 +223,17 @@ internal fun MapLibreDirectoryMap(
     }
 
     // Smart camera framing (keeps destination & route visible above the bottom sheet).
-    LaunchedEffect(mapRef, selectedPlace, places.size, recenterTrigger) {
+    val placesKey = remember(places) {
+        places.joinToString("|") { "${it.id}:${(it.lat * 1000).roundToInt()}:${(it.lng * 1000).roundToInt()}" }
+    }
+    var framedFirstGpsFix by remember { mutableStateOf(false) }
+    val hasUserFix = userLocation != null
+    LaunchedEffect(mapRef, selectedPlace, placesKey, recenterTrigger, hasUserFix) {
         val map = mapRef ?: return@LaunchedEffect
+        val isFirstFixTrigger = hasUserFix && !framedFirstGpsFix
+        if (isFirstFixTrigger) {
+            framedFirstGpsFix = true
+        }
         val density = context.resources.displayMetrics.density
         val padSide = (48 * density).roundToInt()
         val padTop = (150 * density).roundToInt()

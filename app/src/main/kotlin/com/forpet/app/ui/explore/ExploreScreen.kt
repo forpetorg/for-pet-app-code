@@ -449,8 +449,17 @@ fun ExploreScreen(
                                             text = term,
                                             icon = null,
                                             onClick = {
-                                                onSearchChange(term)
-                                                onSearchSubmit(term)
+                                                val matchedService = ServiceType.entries.firstOrNull {
+                                                    it.label.equals(term, ignoreCase = true) ||
+                                                        it.id.equals(term, ignoreCase = true)
+                                                }
+                                                if (matchedService != null) {
+                                                    onSearchChange("")
+                                                    onFilterChange(matchedService)
+                                                } else {
+                                                    onSearchChange(term)
+                                                    onSearchSubmit(term)
+                                                }
                                                 focusManager.clearFocus()
                                             },
                                         )
