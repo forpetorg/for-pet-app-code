@@ -17,7 +17,7 @@ val keystoreProps = Properties().apply {
 val configuredBackendUrl: String = (
   providers.gradleProperty("BACKEND_BASE_URL").orNull
     ?: System.getenv("BACKEND_BASE_URL")
-    ?: "https://forpet-api.onrender.com"
+    ?: "https://forpet-api-gnxb.onrender.com"
 ).trim()
 
 android {

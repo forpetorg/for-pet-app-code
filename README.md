@@ -4,7 +4,7 @@
 
 ## Stack
 - **Android**: Kotlin, Jetpack Compose Material 3 (`minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`)
-- **Backend**: Node.js/Express (`server/`) hosted on Render Free (`https://forpet-api.onrender.com`)
+- **Backend**: Node.js/Express (`server/`) hosted on Render Free (`https://forpet-api-gnxb.onrender.com`)
 - **Firebase**: Auth, Cloud Firestore, Remote Config, FCM (`food-lens-623c7`, Spark plan)
 - **Maps**: `osmdroid` + Photon geocoding + OSRM road routing + offline map downloads
 
