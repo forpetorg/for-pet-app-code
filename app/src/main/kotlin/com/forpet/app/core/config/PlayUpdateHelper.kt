@@ -58,11 +58,15 @@ class PlayUpdateHelper(
                             _flexibleDownloaded.value = true
                         }
                         info.updateAvailability() == UpdateAvailability.DEVELOPER_TRIGGERED_UPDATE_IN_PROGRESS -> {
-                            startFlow(info, AppUpdateType.IMMEDIATE)
+                            if (!startFlow(info, AppUpdateType.IMMEDIATE)) {
+                                onUnavailable?.invoke()
+                            }
                         }
                         info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE &&
                             info.isUpdateTypeAllowed(preferredType) -> {
-                            startFlow(info, preferredType)
+                            if (!startFlow(info, preferredType)) {
+                                onUnavailable?.invoke()
+                            }
                         }
                         else -> onUnavailable?.invoke()
                     }
@@ -93,15 +97,28 @@ class PlayUpdateHelper(
     }
 
     fun completeFlexibleUpdate() {
-        runCatching { appUpdateManager.completeUpdate() }
-            .onFailure { Log.w(TAG, "Could not complete flexible update: ${it.message}") }
+        runCatching {
+            appUpdateManager.completeUpdate()
+                .addOnFailureListener { err ->
+                    Log.w(TAG, "Could not complete flexible update: ${err.message}")
+                    _flexibleDownloaded.value = false
+                    android.widget.Toast.makeText(
+                        context,
+                        "Could not install the update. Please try again or update from Play Store.",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+        }.onFailure { err ->
+            Log.w(TAG, "Could not complete flexible update: ${err.message}")
+            _flexibleDownloaded.value = false
+        }
     }
 
     private fun startFlow(
         info: com.google.android.play.core.appupdate.AppUpdateInfo,
         updateType: Int,
-    ) {
-        runCatching {
+    ): Boolean {
+        return runCatching {
             appUpdateManager.startUpdateFlowForResult(
                 info,
                 launcher,
@@ -109,7 +126,7 @@ class PlayUpdateHelper(
             )
         }.onFailure { err ->
             Log.w(TAG, "Could not start in-app update flow: ${err.message}")
-        }
+        }.getOrDefault(false)
     }
 
     companion object {
@@ -117,19 +134,27 @@ class PlayUpdateHelper(
 
         fun openPlayStore(context: Context) {
             val pkg = BuildConfig.APPLICATION_ID
+            val webUrl = "https://play.google.com/store/apps/details?id=$pkg"
             try {
                 context.startActivity(
                     Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 )
             } catch (_: ActivityNotFoundException) {
-                runCatching {
+                val openedWeb = runCatching {
                     context.startActivity(
-                        Intent(
-                            Intent.ACTION_VIEW,
-                            Uri.parse("https://play.google.com/store/apps/details?id=$pkg"),
-                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        Intent(Intent.ACTION_VIEW, Uri.parse(webUrl))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     )
+                }.isSuccess
+                if (!openedWeb) {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Play Store link", webUrl))
+                    android.widget.Toast.makeText(
+                        context,
+                        "No Play Store or browser found. Update link copied to clipboard.",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
                 }
             }
         }

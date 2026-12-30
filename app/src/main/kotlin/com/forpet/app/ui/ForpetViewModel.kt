@@ -1001,8 +1001,13 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
             _state.update {
                 it.copy(
                     adminProviders = emptyList(),
+                    adminProofsByProvider = emptyMap(),
                     adminError = null,
+                    myListing = null,
+                    myServices = emptyList(),
+                    myOpenTimes = emptyList(),
                     myVerification = null,
+                    myVerificationProofs = emptyList(),
                     activeBookingPhones = emptyMap(),
                 )
             }
@@ -1540,7 +1545,7 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
 
     fun loadAdminProviders() {
         viewModelScope.launch {
-            _state.update { it.copy(adminLoading = true, adminError = null) }
+            _state.update { it.copy(adminLoading = true, adminError = null, adminProofsByProvider = emptyMap()) }
             providerRepository.fetchAdminProviders()
                 .onSuccess { list ->
                     _state.update { it.copy(adminProviders = list, adminLoading = false, adminError = null) }
@@ -1575,6 +1580,7 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
         runBusy {
             providerRepository.reviewProvider(providerUid, decision, reason)
                 .onSuccess {
+                    _state.update { it.copy(adminProofsByProvider = it.adminProofsByProvider - providerUid) }
                     toast(
                         if (decision == com.forpet.app.data.model.ProviderApprovalStatus.APPROVED) {
                             "Provider approved and now live!"

@@ -47,6 +47,7 @@ class ProviderRepository(
         val snap = db.collection("providers")
             .document(providerId)
             .collection("verificationProofs")
+            .orderBy("uploadedAt", Query.Direction.DESCENDING)
             .limit(10)
             .get()
             .await()

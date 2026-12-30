@@ -1242,18 +1242,21 @@ fun ListingManagerScreen(
             Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(if (target.id.isBlank()) "Add service" else "Edit service", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
                 OutlinedTextField(svcName, { svcName = it; err = null }, label = { Text("Service name") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(durationStr, { durationStr = it.filter(Char::isDigit); err = null }, label = { Text("Duration (minutes)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(durationStr, { durationStr = it; err = null }, label = { Text("Duration (minutes)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(priceStr, { priceStr = it; err = null }, label = { Text("Price (₹, whole rupees)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
                 err?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = semantic.danger) }
                 ForpetPrimaryButton("Save service", enabled = !state.isBusy, loading = state.isBusy, loadingText = "Saving…", onClick = {
                     val cleanDur = durationStr.trim()
-                    val cleanPrice = priceStr.trim().replace(",", "").replace("₹", "").trim()
-                    val dur = cleanDur.toIntOrNull()
-                    val price = if (cleanPrice.all(Char::isDigit) && cleanPrice.isNotEmpty()) cleanPrice.toLongOrNull() else null
+                    val rawPrice = priceStr.trim().removePrefix("₹").trim()
+                    val validGrouping = Regex("^(\\d+|\\d{1,3}(,\\d{3})+|\\d{1,2}(,\\d{2})+,\\d{3})$").matches(rawPrice)
+                    val cleanPrice = if (validGrouping) rawPrice.replace(",", "") else ""
+                    val dur = if (cleanDur.isNotEmpty() && cleanDur.all(Char::isDigit)) cleanDur.toIntOrNull() else null
+                    val price = if (cleanPrice.isNotEmpty() && cleanPrice.all(Char::isDigit)) cleanPrice.toLongOrNull() else null
                     when {
                         svcName.trim().length < 2 -> err = "Enter a valid service name."
-                        dur == null || dur !in 1..1440 -> err = "Enter duration in minutes (1–1440)."
-                        cleanPrice.contains('.') -> err = "Please enter whole rupees only (no decimals)."
+                        cleanDur.contains('.') || dur == null || dur !in 1..1440 -> err = "Enter whole minutes (1–1440, no decimals)."
+                        rawPrice.contains('.') -> err = "Please enter whole rupees only (no decimals)."
+                        !validGrouping -> err = "Enter a valid whole-rupee price (check comma placement)."
                         price == null || price <= 0L -> err = "Enter a positive price in rupees."
                         price > 1_000_000L -> err = "Price cannot exceed ₹10,00,000."
                         else -> onSaveService(target.id.takeIf { it.isNotBlank() }, svcName, dur, price) { showServiceSheet = false }
