@@ -27,6 +27,7 @@ data class ForpetSemanticColors(
     val line: Color,
     val danger: Color,
     val waitingFg: Color,
+    val onWaitingFg: Color,
     val waitingBg: Color,
     val confirmedFg: Color,
     val confirmedBg: Color,
@@ -37,7 +38,17 @@ data class ForpetSemanticColors(
     val exampleFg: Color,
     val exampleBg: Color,
     val categoryTints: List<Pair<Color, Color>>,
-)
+) {
+    /** Semantic aliases derived from the forpet palette (focus, success, warning, error). */
+    val focus: Color get() = completedFg
+    val success: Color get() = confirmedFg
+    val successContainer: Color get() = confirmedBg
+    val warning: Color get() = waitingFg
+    val onWarning: Color get() = onWaitingFg
+    val warningContainer: Color get() = waitingBg
+    val error: Color get() = declinedFg
+    val errorContainer: Color get() = declinedBg
+}
 
 private val LightSemanticColors = ForpetSemanticColors(
     isDark = false,
@@ -48,6 +59,7 @@ private val LightSemanticColors = ForpetSemanticColors(
     line = ForpetColors.LightLine,
     danger = ForpetColors.LightDanger,
     waitingFg = ForpetColors.LightWaitingFg,
+    onWaitingFg = ForpetColors.LightOnWaitingFg,
     waitingBg = ForpetColors.LightWaitingBg,
     confirmedFg = ForpetColors.LightConfirmedFg,
     confirmedBg = ForpetColors.LightConfirmedBg,
@@ -69,6 +81,7 @@ private val DarkSemanticColors = ForpetSemanticColors(
     line = ForpetColors.DarkLine,
     danger = ForpetColors.DarkDanger,
     waitingFg = ForpetColors.DarkWaitingFg,
+    onWaitingFg = ForpetColors.DarkOnWaitingFg,
     waitingBg = ForpetColors.DarkWaitingBg,
     confirmedFg = ForpetColors.DarkConfirmedFg,
     confirmedBg = ForpetColors.DarkConfirmedBg,
@@ -87,6 +100,21 @@ object ForpetSpacing {
     val md = 12.dp
     val lg = 16.dp
     val xl = 24.dp
+    val xxl = 32.dp
+}
+
+object ForpetRadius {
+    val sm = 14.dp
+    val md = 18.dp
+    val lg = 24.dp
+    val pill = 30.dp
+}
+
+object ForpetElevation {
+    val none = 0.dp
+    val low = 2.dp
+    val medium = 4.dp
+    val high = 8.dp
 }
 
 val LocalForpetColors = staticCompositionLocalOf { LightSemanticColors }

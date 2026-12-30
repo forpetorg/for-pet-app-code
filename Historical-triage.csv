@@ -1,0 +1,209 @@
+﻿Old ID,PRODUCTION_REVIEW.md line,Disposition,Old severity,"Original claim, not verified"
+1,15,Historical only,S1,"`firestore.rules` - `lostPets` and `adoptions` use `allow read: if true`. Any guest can read `contactPhone`, `reporterUid`, `posterUid` and exact `area`. That is personal data of private users, not business data."
+2,16,Historical only,S1,"`firestore.rules` - `providers/*` is public read and the document contains `ownerUid`, which equals the Firebase Auth UID. The rule comment says ""no PII"", but the auth UID is exposed to everyone."
+3,17,Historical only,S2,"`firestore.rules` - `lostPets`, `adoptions` and `supportTickets` accept a client-written `createdAt`. A client can backdate or post-date a record and move it to the top of the list. Rules should compare to `request.time`."
+4,18,Historical only,S2,"`firestore.rules` - `isValidOpenTimeCreate` accepts any `startAt`, including a past time. A provider can create slots that can never be booked."
+5,19,Historical only,S2,"`firestore.rules` - `isValidOpenTimeCreate` does not check that `dateKey` matches `startAt` and `timeLabel`. A client can create a slot labelled ""Monday 9 AM"" with an unrelated timestamp. The app trusts `dateKey` for grouping."
+6,20,Historical only,S2,`firestore.rules` - `users/{uid}` has `allow delete: if isOwner(uid)`. A modified client can delete the profile document and leave the Auth user alive. Bookings and pets then point to a missing profile.
+7,21,Historical only,S2,"`firestore.rules` - `providers/{providerId}` has `allow delete: if isOwner(providerId)`, but subcollections `services`, `openTimes` and `reviews` are not deleted. They stay publicly readable after the listing is gone."
+8,22,Historical only,S2,`firestore.rules` - `reviews` are public read and contain `authorName` (the owner's full name) and `petName`. Other users can see who reviewed what.
+9,23,Historical only,S2,"`firestore.rules` - `providers` `description` allows 10..800 characters of untrusted text with no link, phone or abuse checks. Providers can put phone numbers or phishing links to bypass the booking and chat flow."
+10,24,Historical only,S2,`firestore.rules` - `bookings/{id}/messages` has no rate limit and no per-booking cap. A participant can send unlimited 500-character messages.
+11,25,Historical only,S3,`firestore.rules` - `isBookingParticipant` does `exists()` plus two `get()` calls. Every message write bills extra reads and adds latency.
+12,26,Historical only,S3,"`firestore.rules` - `lostPets`/`adoptions` update allows the poster to rewrite every field, including `area` and `petName`, with no `updatedAt` field. There is no audit trail."
+13,27,Historical only,S3,`firestore.rules` - `supportTickets` has no client read path for staff and no status transition. Tickets cannot be closed without a manual Admin SDK script.
+14,28,Historical only,S3,"`firestore.rules` - the field allow list (`hasOnlyAllowedFields`) is strict. Adding one field to a model breaks all writes until the rules are deployed. App and rules must ship together, and nothing enforces that."
+15,29,Historical only,S3,"`firestore.rules` - `isValidUser` requires `email` on create, but `AuthRepository.ensureUserDocument` writes `user.email.orEmpty()`. A phone-only account creates an empty email, and the rules accept `''` while other checks treat it as missing."
+16,30,Historical only,S3,"`firestore.rules` - no rule uses `request.time`, so there is no clock-skew protection anywhere."
+17,31,Historical only,S3,`firestore.rules` - no App Check is enforced. Any client with the public Firebase config can write.
+18,32,Historical only,S3,"`firestore.rules` - rules require `notes`, `breed` and `age` on every pet, even when the user leaves them empty. Other clients that omit the fields are denied. The schema is enforced in rules but not documented in the model."
+19,33,Historical only,S3,`firestore.rules` - a provider can set `isActive: true` and `startingPriceInr: null` forever. Explore shows a listing with no price and no services.
+20,34,Historical only,S3,"`firestore.rules` - `bookings` read rule uses `resource.data`, so every list query must filter by `ownerUid` or `providerUid`. There is no rule test for a query without the filter, which fails at runtime with ""permission denied""."
+21,35,Historical only,S3,`firestore.rules` - no rule limits `providers` per owner. One account can create many listings and flood Explore.
+22,36,Historical only,S3,"`firestore.rules` - the file is 793 lines of duplicated validators with long comment blocks that already differ from the code (the comment says `startingPriceInr` is required, while create allows 0)."
+23,40,Historical only,S1,"The same business logic is copied into `functions/src/index.ts` (818 lines) and `server/src/index.ts` (755 lines). Any fix must be made twice. The app can use either one, so the two can silently diverge."
+24,41,Historical only,S2,"`syncProviderStartingPrice` is a Firestore trigger, but `ProviderRepository.saveService`/`deleteService` call `/api/syncStartingPrice` only when the external server is used. On the Cloud Functions path the price depends on the trigger, so a failed deploy leaves `startingPriceInr` stale with no error."
+25,42,Historical only,S2,"`syncProviderStartingPrice` reads the provider, reads the services, then calls `update()` with no transaction. Two service edits at the same time can write a stale minimum price."
+26,43,Historical only,S2,`createBookingRequest` does not check that `slot.startAt` is in the future. A stale slot can be booked.
+27,44,Historical only,S2,`createBookingRequest` has no rate limit and no cap on waiting bookings per owner. One owner can create hundreds of requests.
+28,45,Historical only,S2,`completeBooking` only checks that the status is `confirmed`. A provider can mark a booking completed before the visit time. That awards +10 loyalty points and unlocks `submitReview` early.
+29,46,Historical only,S2,"`cancelBooking` works only for `waiting`. An owner cannot cancel a `confirmed` booking, and there is no provider-side cancellation. Real users will get stuck."
+30,47,Historical only,S2,`deleteAccount` never deletes or anonymizes `bookings/{id}/messages`. Chat text and names stay readable by the other participant forever.
+31,48,Historical only,S2,"`deleteAccount` uses `batch.update(reviewRef, ...)` for every submitted review. If a review document is missing, the whole batch fails and the account is not deleted."
+32,49,Historical only,S2,`deleteAccount` also uses `batch.update` for bookings. A booking deleted in parallel makes the whole call fail.
+33,50,Historical only,S2,`deleteAccount` loads every booking for the user with `.get()` and no limit. A long-time user with thousands of bookings can hit memory and timeout limits.
+34,51,Historical only,S2,"`deleteAccount` is not idempotent. If the last step (`getAuth().deleteUser`) fails, a retry repeats all batches and can fail on already-updated documents."
+35,52,Historical only,S2,Waiting bookings never expire and there is no reminder. A provider who ignores the app leaves owners in `waiting` forever.
+36,53,Recheck changed claim,S2,No FCM/push function exists. All notifications are local and only work while the app is running.
+37,54,Historical only,S3,"`onCall` functions use the default region, no `enforceAppCheck`, no `maxInstances`, no memory or timeout settings, and no CORS options."
+38,55,Historical only,S3,"`confirmBooking` returns `autoDeclinedCount` from a `let` declared outside the transaction. If the transaction retries, the counter double-counts."
+39,56,Historical only,S3,"`removeOpenTime` declines waiting requests and deletes the slot in one transaction, but no notification is created for the owner. They learn by reopening the app."
+40,57,Historical only,S3,"`submitReview` writes `authorName` from the booking snapshot, which may be `""Deleted user""` after account deletion. Reviews by deleted users show a meaningless name."
+41,58,Historical only,S3,"`submitReview` rounds the new average to one decimal on every write, so repeated rounding drifts from the true average. Store a rating sum instead."
+42,59,Historical only,S3,"`saveServiceReport` is allowed for `confirmed` bookings, so a provider can write the report before the visit."
+43,60,Historical only,S3,No function re-checks service price and provider data after confirmation. The booking snapshot is trusted.
+44,61,Historical only,S3,Every function returns raw objects with no version field or API contract. Client and server must be upgraded together.
+45,62,Historical only,S3,"`functions/test/bookingFlow.test.js` is a single end-to-end test that needs a running Auth, Firestore and Functions emulator. It hard-codes ports and a project ID."
+46,66,Historical only,S2,"CORS now uses an `ALLOWED_ORIGINS` allowlist. Native clients send no `Origin` header and are always allowed. If the list is empty every web client is silently blocked, and no log line says why."
+47,67,Historical only,S2,"The rate limiter is an in-memory `Map`. Render can run more than one instance and every restart clears the counters, so the 60 req/min limit is only approximate. `app.set(""trust proxy"", ...)` is missing, so `req.ip` is the proxy address and all users can share one bucket."
+48,68,Historical only,S1,No App Check verification. The public Firebase API key is enough to call the API.
+49,69,Historical only,S2,"The auth wrapper checks the IP rate limit before the token but the UID limit after it. A bad token still costs a full Firebase `verifyIdToken` network call, so token spam is a cheap way to add load."
+50,70,Historical only,S2,"`verifyIdToken(token, true)` checks revocation, but the decoded token's `email_verified` is never checked. A user can sign up with an address they do not own and still call every write endpoint."
+51,71,Historical only,S2,`initAdmin` runs `JSON.parse` on `FIREBASE_SERVICE_ACCOUNT_JSON` with no guard. A malformed value crashes the process at boot with a stack trace and no clear message.
+52,72,Recheck changed claim,S2,`Number(process.env.PORT || 8080)` can be `NaN`. `app.listen(NaN)` throws at startup.
+53,73,Historical only,S2,"There is no 404 handler for unknown `/api/*` routes. Clients get Express' HTML error page, and the app shows a JSON parse failure."
+54,74,Recheck changed claim,S2,"The `SIGTERM` handler calls `httpServer.close()` but never forces an exit. One stuck request keeps the old instance alive until Render kills it, which can cut a batch in half."
+55,75,Historical only,S2,There is no idempotency key. A client retry after a lost response re-runs the handler.
+56,76,Historical only,S2,"No request logging, no request ID, no structured logs, no error tracker. Production errors are invisible."
+57,77,Historical only,S2,"`express.json({ limit: ""64kb"" })` is the only body validation. Values are cast with `as` and trimmed, but there is no schema and no type check on numbers."
+58,78,Recheck changed claim,S3,The health endpoint does not check Firestore or Auth. A pod can report healthy while every write fails.
+59,79,Compare with 23,S3,"The server duplicates the Cloud Functions code and has already started to drift (different error codes, 400 vs `failed-precondition`)."
+60,80,Historical only,S3,"Free Render instances sleep. `BackendClient` connect timeout is 25 s and read timeout is 45 s, so a cold start can show a 45-second ""Please wait"" spinner."
+61,81,Historical only,S3,`server/dist/index.js` is committed build output. It can be stale or out of sync with `src`.
+62,82,Historical only,S3,No `helmet` or equivalent security headers. Not critical for a JSON API but standard for production.
+63,83,Historical only,S3,`server/.git` is a nested repository inside the project. Two Git roots make deploys and commits ambiguous.
+64,87,Historical only,S1,"`app/build.gradle.kts` - the release `signingConfig` is added only when `keystore.properties` exists, and the build does not fail when the file is missing. A build without it writes an unsigned release AAB with no error. `isMinifyEnabled = false` and `shrinkResources` is off, so `proguard-rules.pro` is never used."
+65,88,Historical only,S1,"`app/build.gradle.kts` - a debug keystore with hard-coded passwords is committed (`forpet-debug.keystore`, `storePassword = ""forpet123""`). Anyone can sign a debug build that looks like the app."
+66,89,Recheck changed claim,S1,`app/build.gradle.kts` - `BACKEND_BASE_URL` is hard-coded to `https://forpet-api.onrender.com` for every build type. There is no way to point a build at staging or at Cloud Functions without editing the file.
+67,90,Historical only,S2,`app/build.gradle.kts` - `USE_FIREBASE_EMULATOR = false` in `debug`. Debug builds hit production Firebase and production data by default.
+68,91,Recheck changed claim,S2,"`.gitignore` does not ignore `google-services.json`, `*.keystore`, `firestore-debug.log`, `functions/lib/`, `server/dist/`, `.env` or `server/.git`. Secrets and build output can be committed."
+69,92,Recheck changed claim,S2,`firestore-debug.log` is in the project root. Logs and local state are mixed with sources.
+70,93,Historical only,S2,`AuthRepository.ensureUserDocument` uses `.set(data)` with no merge. A race between sign-up and profile setup can erase `loyaltyPoints` and `profileComplete`.
+71,94,Historical only,S2,`updateProfile` is a read-then-write (`get()` then `set(merge)`). Two devices editing at the same time can overwrite each other.
+72,95,Historical only,S2,"`AuthRepository.fetchProfile` swallows every error and returns `null`. The UI cannot tell ""offline"" from ""no profile""."
+73,96,Historical only,S2,"`signUpWithEmail` ignores a failed profile-document write and still reports success. The user then gets ""permission denied"" on the first pet write."
+74,97,Historical only,S2,"`Formatters.isValidEmail` accepts ""a@b.c"" (only checks `@`, `.` and length 6). Firestore rules use a strict regex. The app accepts addresses that the server and rules reject."
+75,98,Recheck changed claim,S2,"No FCM. `ForpetViewModel` creates notifications from Firestore snapshot listeners, so booking and chat alerts arrive only when the app is open."
+76,99,Historical only,S2,"`ForpetNotificationHelper` uses `R.mipmap.ic_launcher` as the small icon. Android 8+ needs a white, transparent drawable; a colored launcher icon shows as a white square or is dropped."
+77,100,Historical only,S2,"The notification `PendingIntent` has no extra. Tapping a booking notification always opens Explore, not the booking."
+78,101,Recheck changed claim,S2,`CHANNEL_CHAT` is created but never used. There are no chat notifications.
+79,102,Recheck changed claim,S2,`BookingRepository.observeMessages` orders by `createdAt` but has no limit. A long chat loads every message and keeps a live listener.
+80,103,Recheck changed claim,S2,`ProviderRepository.fetchExploreProviders` fetches every active provider with no `limit()`. Cost and memory grow with the marketplace.
+81,104,Recheck changed claim,S2,`ProviderRepository.fetchProviderDetail` fetches all reviews and all slots with no limit and no pagination.
+82,105,Historical only,S2,Only `AuthRepository` uses timeouts. Other reads and snapshot writes can hang for minutes on a bad network.
+83,106,Historical only,S2,"`BackendClient` builds a new `HttpURLConnection` for every call. No connection reuse, no retry, no backoff, no gzip."
+84,107,Historical only,S2,"`BackendClient` throws `IllegalStateException` for HTTP errors. The UI shows raw messages, and code cannot branch on error type (retry vs sign-in vs validation)."
+85,108,Recheck changed claim,S2,`BackendClient.warmUp` sets `lastWarmUpAtMillis` before the request. A failed warm-up blocks retries for 10 minutes.
+86,109,Historical only,S2,"`ThemeRepository` stores guest saved providers as a comma-joined string. Firestore document IDs may contain commas, so the list can corrupt."
+87,110,Historical only,S2,"`Formatters.approxHyderabadDistanceKm` hard-codes distances from Kukatpally. ""Nearest"" sort is wrong for every other area and for every other city."
+88,111,Historical only,S2,"`filterProviders` uses `lowercase()` with the default locale. On Turkish devices ""I"" lowercases to a dotless ""i"" and search fails."
+89,112,Historical only,S2,"`BookingStatus.fromId` falls back to `WAITING` for an unknown status. A new server status shows as ""Waiting"" and the owner thinks nothing happened."
+90,113,Historical only,S2,`ServiceType.fromId` falls back to `GROOMING`. An unknown type is silently mislabelled.
+91,114,Historical only,S2,`ProviderRepository.addOpenTime` uses `ZoneId.systemDefault()` and writes a device-local `dateKey` and `timeLabel`. A provider who travels creates slots that look wrong to customers in another zone.
+92,115,Historical only,S2,"`Formatters.formatDateHeader`, `formatTimeRange` and `toDateKey` also use the device zone. ""Today"" can be wrong around midnight for a slot created in another zone."
+93,116,Historical only,S2,`QrCodeHelper.generate` creates a 512x512 `IntArray` and runs ZXing on the calling thread (inside composition). This janks the frame and is recomputed on every recomposition.
+94,117,Historical only,S3,"`BookingRepository` has unused imports, and `AuthRepository` imports `SetOptions`/`functions` that are not all used."
+95,118,Historical only,S3,`BookingRepository.toBooking` returns `slotStartAtMillis = 0` when `providerSnapshot.slotStartAt` is missing. `0` sorts as the oldest booking and the UI shows 1 Jan 1970.
+96,119,Historical only,S3,"`CommunityRepository.observeAdoptions` injects two fake ""example"" listings with real-looking Indian phone numbers (`+91 90000 11223`) into the live list."
+97,120,Historical only,S3,"`CommunityRepository.observeAdoptions` sends the example list when the listener errors, so a broken connection looks like a working (but fake) list."
+98,121,Historical only,S3,"`PetRepository.savePet` uses `update()` for existing pets. If another device deleted the pet, the save fails with a raw NOT_FOUND."
+99,122,Historical only,S3,"`PetRepository.savePet` writes `weightKg` as a string, while the rules also allow a number. Two data types for one field."
+100,123,Historical only,S3,"No repository has a unit test. All Firestore access is constructed directly, so nothing can be swapped for a fake in a test."
+101,124,Historical only,S3,"`ForpetViewModel` starts 9+ collectors per signed-in user, each with its own snapshot listener. There is no pause when the app goes to background."
+102,125,Historical only,S3,"`vaccineReminderSent` is a process-wide flag. The reminder repeats on every launch, and only the first due pet is mentioned."
+103,126,Historical only,S3,"`BookingRepository.sendMessage` keeps no pending state. A failed send is lost after the error result, and the user must type the message again."
+104,127,Historical only,S3,"`observeOwnerBookings` and `observeProviderBookings` have no `orderBy`, so the server sorts a full collection and the client re-sorts. Indexes in `firestore.indexes.json` are unused by these queries."
+105,128,Historical only,S3,`BookingRepository` maps a missing `serviceSnapshot` to zero price and empty name. The booking card shows a blank service instead of an error.
+106,132,Historical only,S2,There are 36 `contentDescription = null` in `app/src/main/kotlin`. Images and icons are invisible to TalkBack.
+107,133,Historical only,S2,"`MainActivity` keeps the back stack in `remember { mutableStateListOf(...) }`. Rotation and process death lose the whole navigation state, and there is no `rememberSaveable`."
+108,134,Historical only,S2,"`MainActivity` has no deep-link intent filter. A provider link, a booking link or a share link cannot open the app."
+109,135,Historical only,S2,"No string resources: `stringResource` is used 0 times and every label is a Kotlin literal. Hindi, Telugu and any other language cannot be added without touching every screen."
+110,136,Historical only,S2,"`values/themes.xml` uses `android:Theme.Material.Light.NoActionBar`, not a Material 3 theme. Window background and splash screen are light-only, and there is no splash screen API."
+111,137,Historical only,S2,"`AndroidManifest.xml` declares `allowBackup=""true""` but never references `backup_rules.xml` or `data_extraction_rules.xml`. The two files in `res/xml` are dead."
+112,138,Historical only,S2,"No `imePadding()` or `WindowInsets` usage anywhere, with `enableEdgeToEdge()` enabled. The keyboard will cover input fields and chat on some devices."
+113,139,Historical only,S3,"`collectAsState()` is used in 3 places. `collectAsStateWithLifecycle()` is used 0 times, so flows keep collecting while the screen is in the background."
+114,140,Historical only,S3,"No `rememberSaveable` usage at all: search text, filters, selected tab and sheet state are lost on rotation."
+115,141,Historical only,S3,81 hard-coded `.dp` values and no design tokens. Spacing and sizes will drift between screens.
+116,142,Historical only,S3,"`MainActivity` handles back manually for a custom stack. Predictive back (Android 13+) is not declared (`android:enableOnBackInvokedCallback`), so the system animation is missing."
+117,143,Historical only,S3,"Errors are shown as raw `localizedMessage`. Users see ""PERMISSION_DENIED: Missing or insufficient permissions"" instead of an action."
+118,144,Historical only,S3,"`MainActivity` stores `dismissedUpdateCode` with `remember`, not `rememberSaveable`. A dismissed optional-update banner reappears after rotation or process death."
+119,145,Historical only,S3,"`PlayUpdateHelper` swallows every exception with `runCatching`, so a real Play Core misconfiguration is invisible in logs."
+120,146,Historical only,S3,`QrCodeHelper` has no error message. A failed QR generation returns `null` and the screen shows nothing.
+121,150,Historical only,S2,"`.firebaserc` and `app/google-services.json` point at `food-lens-623c7`, a project named for another app. There is no separate dev/staging/prod project, so tests and production share one database."
+122,151,Historical only,S2,"`local.properties` with an absolute Windows SDK path is present in the project tree (ignored, but easy to commit by accident)."
+123,152,Historical only,S2,"`firebase.json` has no `hosting`, no `storage`, no emulator for Remote Config, and `singleProjectMode: true`. Two emulator projects cannot run at the same time."
+124,153,Historical only,S2,`gradle.properties` sets `org.gradle.configuration-cache=true` with AGP 9 and an Android app. Any plugin that touches the file system at configuration time will fail the build; this is not guarded.
+125,154,Historical only,S2,"`app/build.gradle.kts` declares `androidTestImplementation` for Compose test, runner and Espresso, but `app/src/androidTest` contains no test files."
+126,155,Historical only,S3,"`versionCode` is 1 and `versionName` ""1.0.0"" with a manual bump process. Remote Config force-update keys depend on them; a forgotten bump disables the update gate."
+127,156,Historical only,S3,"There are no product flavors (`dev`, `staging`, `prod`). `local.properties` and `google-services.json` are the only environment switches."
+128,157,Historical only,S3,"No `lint` configuration, no `detekt`, no `ktlint`, no `abortOnError` policy. Style and correctness rules are not enforced."
+129,158,Historical only,S3,"No `baseline-prof.txt`, no R8/ProGuard rules, so the APK stays large and startup is slower than it needs to be."
+130,159,Historical only,S3,"`gradle/libs.versions.toml` pins AGP 9.0.1, Kotlin 2.3.20, Compose BOM 2026.03.01 and compileSdk 36 with no documented compatibility check or upgrade step, and several library aliases are not referenced."
+131,160,Historical only,S3,"`settings.gradle.kts` includes only `:app`. The `server/` and `functions/` projects are outside the build, so one `./gradlew build` cannot validate the whole repo."
+132,164,Recheck changed claim,S1,"`.github/workflows/ci.yml` builds the server and runs the Android debug build only. It never builds `functions/`, never runs the rules tests, never runs lint or a release bundle, and never uploads an artifact. Most of the repo is unchecked on every push."
+133,165,Recheck changed claim,S2,"Android coverage is 8 unit tests in one file, all for formatters and filters. There are no repository, ViewModel or Compose UI tests."
+134,166,Historical only,S2,"No instrumentation tests. The booking flow, auth flow and chat have never been tested on a device."
+135,167,Recheck changed claim,S2,"`tests/rules/firestore.rules.test.mjs` needs a Firestore emulator on port 8080, but `tests/rules/package.json` has no script to start it. A new developer cannot run the tests."
+136,168,Historical only,S2,"The rules tests do not appear to cover `lostPets`, `adoptions`, `supportTickets` or the delete paths. The newest collections are untested."
+137,169,Historical only,S2,"`functions/test/bookingFlow.test.js` needs `FIRESTORE_EMULATOR_HOST` and a running Functions emulator, with no `pretest` script to set it up."
+138,170,Recheck changed claim,S2,No test for `server/` endpoints. The Express API has zero automated tests.
+139,171,Historical only,S2,No crash reporting (Crashlytics) and no analytics. Production crashes are invisible.
+140,172,Historical only,S2,"No privacy policy URL, no data-safety declaration text and no account-deletion URL in the repo. Play review will ask for them."
+141,173,Historical only,S3,No coverage reporting and no minimum coverage gate.
+142,174,Historical only,S3,No dependency update automation (Renovate or Dependabot). Firebase and Compose versions will age silently.
+143,175,Historical only,S3,No staging deployment script. `firebase deploy` and the Render deploy are manual and documented only in `server/README.md`.
+144,176,Historical only,S3,"No load or soak test. Firestore read cost per user (27 listeners, unbounded lists) is unknown."
+145,177,Historical only,S3,No accessibility testing and no screenshot testing.
+146,178,Historical only,S3,No API contract test between the Android client and the two backends.
+147,179,Recheck changed claim,S3,"`server/README.md` is the only deployment doc. There is no root README, no architecture diagram and no runbook for incidents."
+148,180,Historical only,S3,"`firestore.indexes.json` defines six indexes, but no query in the app uses the `collectionGroup` form they declare. Some indexes are likely unused, while `orderBy` queries have none."
+149,184,Compare with 73,S2,"`AuthRepository.signUpWithEmail` wraps `ensureUserDocument` in `runCatching` and only logs ""deferred"". If that write fails, the account exists with no `users/{uid}` document, every protected write is denied, and the UI looks normal."
+150,185,Historical only,S2,"`signInWithEmail` and `signUpWithEmail` log the full email in logcat (`""Starting email sign-in for $cleanEmail""`), and the Google path logs the UID. Both end up in device logs and bug reports."
+151,186,Historical only,S2,"`observeProfile` sends `null` when the listener reports an error. The app cannot tell ""no profile"" from ""permission denied"" or ""offline"", so it opens the profile form and the user can overwrite data they already had."
+152,187,Compare with 72,S2,`fetchProfile` returns `null` on any failure for the same reason. A cold start on a bad network shows an empty profile.
+153,188,Historical only,S2,"The only password rule is `password.length >= 6` in `AuthScreen`. `123456` is accepted. There is no check against the email, no common-password check and no check on the server."
+154,189,Historical only,S2,The app never calls `sendEmailVerification` and never reads `user.isEmailVerified`. A user can register with an address they do not own.
+155,190,Historical only,S2,"`deleteAccount` does not re-authenticate first. When Firebase returns `requires-recent-login`, the raw message goes to a snackbar and there is no ""sign in again"" action."
+156,191,Historical only,S2,"`ForpetViewModel.signOut` calls `authRepository.signOut()` and shows ""Signed out"" in the same frame without awaiting the result. A failed sign-out reports success."
+157,192,Historical only,S3,"`signInWithGoogle` falls back to browser OAuth when `e.javaClass.simpleName.contains(""Credential"")`. Many configuration errors match, so a broken OAuth client looks like a normal sign-in."
+158,196,Historical only,S2,"Every snapshot listener in `BookingRepository`, `PetRepository`, `CommunityRepository` and `ProviderRepository` ignores the error (`if (error != null) return@addSnapshotListener`). The list stays empty with no retry and no message."
+159,197,Historical only,S2,"`ProviderRepository.addOpenTime` reads a slot and then writes it with `set()` outside a transaction. Two devices can create the same slot, and the second write silently replaces the first."
+160,198,Compare with 91,S2,`addOpenTime` builds the document ID from the device time zone and compares `startAt` with `System.currentTimeMillis()`. A wrong device clock creates past slots or blocks valid ones.
+161,199,Historical only,S2,`fetchProviderDetail` makes four reads one after another. On a mobile network the detail screen waits for four round trips before it opens.
+162,200,Recheck changed claim,S2,"The same method downloads every review and every future slot with no `limit()`, then shows a few. Cost grows with each review."
+163,201,Recheck changed claim,S2,"`CommunityRepository.observeLostPets` has no `orderBy` and no `limit`, so every change re-downloads the whole collection and sorts it in memory."
+164,202,Historical only,S2,`markLostPetFound` updates the document without an ownership check and without `updatedAt`. Another account gets a raw `PERMISSION_DENIED` toast.
+165,203,Historical only,S2,`postLostPet` and `postAdoption` accept any `contactPhone` string up to 24 characters. `Formatters.isValidPhone` is not used here.
+166,204,Historical only,S3,"`PetRepository.savePet` checks the vaccine date with a regex only, so `2027-02-31` is accepted."
+167,205,Compare with 98,S3,`savePet` uses `update()` for an existing pet. A pet deleted on another device gives a raw NOT_FOUND.
+168,206,Historical only,S3,"`observePets`, `observeOwnerBookings` and `observeProviderBookings` sort the full list on every snapshot, so each change costs O(n log n) on the main thread."
+169,207,Historical only,S3,`observeAdoptions` sends an empty list on error while `observeLostPets` sends nothing. Two screens behave differently on the same failure.
+170,208,Compare with 70,S3,`AuthRepository.ensureUserDocument` uses `set()` without merge. A profile update that races with the first sign-in can be overwritten with an empty name and phone.
+171,209,Recheck changed claim,S3,"`BookingRepository.createBookingRequest` maps a missing `bookingId` to `""""`. The caller treats `""""` as success and opens a chat that does not exist."
+172,210,Historical only,S3,"`BookingRepository.submitReview` falls back to the local rating when the response has no `averageRating`, so a partial response shows a wrong average."
+173,214,Historical only,S2,"Forced unwraps of nullable UI state: `ListingManagerScreen` line 450 (`editingService!!`), `PetsScreen` line 264 (`editingPet!!`), `ProviderDetailScreen` lines 429-430 (`selectedService!!`, `selectedSlot!!`) and `NearbyDirectoryScreen` line 299 (`selectedPlace!!`). A rotation or a deleted item between tap and confirm crashes the screen."
+174,215,Historical only,S2,"`testTag` is used 0 times. The declared Compose UI test libraries cannot select a single node, so no UI test can be written until the screens get tags."
+175,216,Historical only,S2,"The 24/7 vet tab shows `HyderabadDirectory.places`, a hard-coded list with real-looking phone numbers compiled into the APK. It cannot be updated without a release, and it looks like live data."
+176,217,Historical only,S2,The booking chat has no `LazyListState` and no `animateScrollToItem`. New messages arrive below the current scroll position and the user does not see them.
+177,218,Historical only,S2,"`NearbyDirectoryScreen` decides that a location fix is fresh by comparing `location.time` with `System.currentTimeMillis()`. A wrong device clock makes every fix look 10 minutes old, and the map falls back to the default centre."
+178,219,Historical only,S2,"`CommunityScreen` keeps the tab index, the three sheets and the drafts in `remember`. Rotation returns the user to the first tab and clears the form."
+179,220,Historical only,S2,"`AccountScreen` asks for POST_NOTIFICATIONS only inside the toggle handler. If the toggle is already on from an earlier install and the permission was denied later, no prompt appears and no notification is ever shown."
+180,221,Historical only,S3,`ForpetNotificationHelper.nextId` starts at 1000 in every process. After a restart a new alert can reuse the ID of an alert that is still in the shade and replace it.
+181,222,Historical only,S3,"`showNotification` calls `ensureChannels` for every alert, so three `NotificationChannel` objects and a manager lookup are created per notification."
+182,223,Historical only,S3,"Only the chat bubble limits its width (`widthIn(max = 260.dp)`). No screen caps content width and nothing uses a window size class, so lists stretch edge to edge on tablets and in landscape."
+183,224,Historical only,S3,"`@Preview` is used 0 times. No screen can be checked in Android Studio without a device, and no screenshot test can start."
+184,225,Historical only,S3,"`MainActivity` shows every message through one `showSnackbar` call in a `LaunchedEffect`. `showSnackbar` suspends until the snackbar is dismissed, so a burst of messages is shown many seconds late."
+185,229,Recheck changed claim,S1,"The Android CI job does not create `app/google-services.json`. The file is gitignored, so the checkout has none and the Google Services plugin fails the job."
+186,230,Historical only,S1,"The same job does not create `app/forpet-debug.keystore`. The file is gitignored and the debug signing config points at it, so a clean checkout cannot assemble a debug APK."
+187,231,Recheck changed claim,S2,"CI never runs `npm ci && npm run build` in `functions/`. A TypeScript error in a Cloud Function reaches `firebase deploy`, not the pull request."
+188,232,Recheck changed claim,S2,"CI never runs the Firestore rules tests, although `tests/rules` exists. Rule changes merge without a single check."
+189,233,Recheck changed claim,S2,"CI runs no `lint`, `detekt` or `ktlint` and no `tsc --noEmit` for the server. Warnings and style breaks pass."
+190,234,Historical only,S2,"CI does not run `bundleRelease`. Signing, R8 and resource problems appear only when a release is cut by hand."
+191,235,Historical only,S2,The workflow triggers only on `main` and on pull requests to `main`. A long-lived feature branch has no checks.
+192,236,Recheck changed claim,S3,"CI has no `timeout-minutes`, no `concurrency` group to cancel old runs, and no upload of test or lint reports."
+193,237,Historical only,S3,"Nothing checks that `versionCode` changed before a release. The Remote Config update gate depends on `versionCode`, so a stale value silently disables it."
+194,238,Recheck changed claim,S3,"`keystore.properties` is gitignored and has no `.example`, and the four key names are not documented. A new developer cannot set up signing."
+195,239,Recheck changed claim,S3,"`firebase.json` has no `predeploy` hook for `functions`. `firebase deploy --only functions` ships whatever is in `functions/lib`, which may be older than `src`."
+196,240,Historical only,S3,`.firebaserc` has a single `default` alias pointing at `food-lens-623c7`. There is no staging target and no way to deploy a test build to a separate project.
+197,241,Compare with 131,S3,The `server/` and `functions/` projects are not part of the Gradle build. One `./gradlew build` still validates only the app.
+198,244,Historical only,S2,"`/api/syncStartingPrice` reads the provider and the services and then calls `update()`, all outside a transaction. Two service edits at the same time can write a stale minimum price."
+199,245,Recheck changed claim,S2,`/api/completeBooking` checks only that the status is `confirmed`. The provider can complete a booking before the visit time and award +10 loyalty points early.
+200,246,Recheck changed claim,S2,"`/api/deleteAccount` deletes pets, saved providers, services, slots, reviews and customer notes. It never touches `lostPets`, `adoptions` or `supportTickets`, so those keep the phone number and the UID."
+201,247,Recheck changed claim,S2,The same handler never deletes or anonymizes `bookings/{id}/messages`. The other participant keeps the chat text and the sender name forever.
+202,248,Recheck changed claim,S2,"The handler uses `batch.update(reviewRef, ...)` for every submitted review. One missing review document fails the whole batch and the account is not deleted."
+203,249,Historical only,S2,"The handler is not idempotent. If `deleteUser` succeeds but the response is lost, the retry returns `user-not-found` and the app shows an error for a deleted account."
+204,250,Recheck changed claim,S2,"`createBookingRequest` writes `slotStartAt: Timestamp.now()` when the slot has no `startAt`. The booking sorts as ""now"", and any reminder or cancellation window uses the wrong time."
+205,251,Recheck changed claim,S3,`/health` returns `ok` without touching Firestore or Auth. A container with a bad service account reports healthy.
+206,252,Historical only,S3,"The server returns `{ data }` and `{ error: { code, message } }`, while Cloud Functions throw `HttpsError` with a different code set. `BackendClient` must handle both shapes and the two lists drift."
+207,253,Historical only,S3,`commitInChunks` commits chunk by chunk. A failure in chunk 3 leaves chunks 1 and 2 applied with no rollback record.
+208,254,Historical only,S3,"`ALLOWED_SERVICE_TYPES` exists in `server/`, in `functions/` and as `ServiceType` in the app. A new type needs three edits and one forgotten edit breaks booking."

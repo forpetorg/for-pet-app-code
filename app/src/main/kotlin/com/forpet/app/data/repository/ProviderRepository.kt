@@ -18,6 +18,7 @@ import com.forpet.app.data.model.SyncState
 import com.forpet.app.data.model.VerificationIdType
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -94,20 +95,32 @@ class ProviderRepository(
     }
 
     suspend fun fetchAdminProviders(): Result<List<ProviderSummary>> = runCatching {
-        // #51: Query pending applications separately so they are never hidden behind the first 100 docs.
-        val pendingSnap = db.collection("providers")
-            .whereEqualTo("approvalStatus", ProviderApprovalStatus.PENDING.id)
-            .limit(100)
-            .get()
-            .await()
-        val allSnap = db.collection("providers")
-            .limit(100)
-            .get()
-            .await()
         val merged = LinkedHashMap<String, ProviderSummary>()
-        for (doc in pendingSnap.documents) {
-            doc.toProviderSummary()?.let { merged[it.id] = it }
-        }
+
+        // Paginate pending applications independently so none are hidden beyond the first 100 docs.
+        var lastPending: DocumentSnapshot? = null
+        var pendingPages = 0
+        do {
+            var pendingQuery: Query = db.collection("providers")
+                .whereEqualTo("approvalStatus", ProviderApprovalStatus.PENDING.id)
+                .orderBy(FieldPath.documentId())
+                .limit(PROVIDERS_PAGE_SIZE)
+            if (lastPending != null) {
+                pendingQuery = pendingQuery.startAfter(lastPending)
+            }
+            val pendingSnap = pendingQuery.get().await()
+            for (doc in pendingSnap.documents) {
+                doc.toProviderSummary()?.let { merged[it.id] = it }
+            }
+            lastPending = pendingSnap.documents.lastOrNull()
+            pendingPages += 1
+        } while (pendingSnap.size() >= PROVIDERS_PAGE_SIZE && pendingPages < MAX_PROVIDER_PAGES)
+
+        val allSnap = db.collection("providers")
+            .orderBy(FieldPath.documentId())
+            .limit(PROVIDERS_PAGE_SIZE)
+            .get()
+            .await()
         for (doc in allSnap.documents) {
             doc.toProviderSummary()?.let { merged.putIfAbsent(it.id, it) }
         }
@@ -139,17 +152,29 @@ class ProviderRepository(
     }
 
     suspend fun fetchExploreProviders(): Result<List<ProviderSummary>> = runCatching {
-        val snap = db.collection("providers")
-            .whereEqualTo("approvalStatus", ProviderApprovalStatus.APPROVED.id)
-            .whereEqualTo("isActive", true)
-            .limit(100)
-            .get()
-            .await()
+        val collected = LinkedHashMap<String, ProviderSummary>()
+        var lastDoc: DocumentSnapshot? = null
+        var pages = 0
+        do {
+            var query: Query = db.collection("providers")
+                .whereEqualTo("approvalStatus", ProviderApprovalStatus.APPROVED.id)
+                .whereEqualTo("isActive", true)
+                .orderBy(FieldPath.documentId(), Query.Direction.ASCENDING)
+                .limit(PROVIDERS_PAGE_SIZE)
+            if (lastDoc != null) {
+                query = query.startAfter(lastDoc)
+            }
+            val snap = query.get().await()
+            for (doc in snap.documents) {
+                doc.toProviderSummary()
+                    ?.takeIf { it.approvalStatus == ProviderApprovalStatus.APPROVED && it.isActive }
+                    ?.let { collected[it.id] = it }
+            }
+            lastDoc = snap.documents.lastOrNull()
+            pages += 1
+        } while (snap.size() >= PROVIDERS_PAGE_SIZE && pages < MAX_PROVIDER_PAGES)
 
-        snap.documents
-            .mapNotNull { it.toProviderSummary() }
-            .filter { it.approvalStatus == ProviderApprovalStatus.APPROVED && it.isActive }
-            .sortedBy { it.businessName.lowercase(java.util.Locale.ROOT) }
+        collected.values.sortedBy { it.businessName.lowercase(java.util.Locale.ROOT) }
     }
 
     suspend fun fetchProviderDetail(providerId: String): Result<ProviderDetail> = runCatching {
@@ -163,15 +188,34 @@ class ProviderRepository(
             .sortedBy { it.priceInr }
 
         val nowMillis = System.currentTimeMillis() - 60_000L
-        // #38: Filter future slots on the server before applying the limit so historical slots never hide them.
-        val slotsSnap = providerRef.collection("openTimes")
-            .whereGreaterThanOrEqualTo("startAt", Timestamp(Date(nowMillis)))
-            .orderBy("startAt", Query.Direction.ASCENDING)
-            .limit(120)
-            .get()
-            .await()
-        val openTimes = slotsSnap.documents.mapNotNull { it.toOpenTimeSlot() }
-            .filter { it.startAtMillis >= nowMillis }
+        // Paginate future slots by startAt so a fully booked prefix never hides later open slots
+        // (and avoids requiring a new composite index on status + startAt).
+        val openTimes = mutableListOf<OpenTimeSlot>()
+        var lastSlotDoc: DocumentSnapshot? = null
+        var slotPages = 0
+        do {
+            var slotsQuery: Query = providerRef.collection("openTimes")
+                .whereGreaterThanOrEqualTo("startAt", Timestamp(Date(nowMillis)))
+                .orderBy("startAt", Query.Direction.ASCENDING)
+                .limit(SLOTS_PAGE_SIZE)
+            if (lastSlotDoc != null) {
+                slotsQuery = slotsQuery.startAfter(lastSlotDoc)
+            }
+            val slotsSnap = slotsQuery.get().await()
+            for (doc in slotsSnap.documents) {
+                val slot = doc.toOpenTimeSlot() ?: continue
+                if (!slot.isBooked && slot.startAtMillis >= nowMillis) {
+                    openTimes += slot
+                    if (openTimes.size >= OPEN_SLOTS_TARGET) break
+                }
+            }
+            lastSlotDoc = slotsSnap.documents.lastOrNull()
+            slotPages += 1
+        } while (
+            slotsSnap.size() >= SLOTS_PAGE_SIZE &&
+            openTimes.size < OPEN_SLOTS_TARGET &&
+            slotPages < MAX_SLOT_PAGES
+        )
 
         // #40: Sort by newest review first before limiting results.
         val reviewsSnap = providerRef.collection("reviews")
@@ -615,5 +659,10 @@ class ProviderRepository(
 
     private companion object {
         const val TAG = "ForpetProviderRepo"
+        const val PROVIDERS_PAGE_SIZE = 100L
+        const val MAX_PROVIDER_PAGES = 20
+        const val SLOTS_PAGE_SIZE = 120L
+        const val OPEN_SLOTS_TARGET = 120
+        const val MAX_SLOT_PAGES = 5
     }
 }

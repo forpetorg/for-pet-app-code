@@ -9,7 +9,7 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 
 object QrCodeHelper {
-    fun generate(content: String, sizePx: Int = 512): ImageBitmap? = runCatching {
+    fun generateBitmap(content: String, sizePx: Int = 512): Bitmap? = runCatching {
         val hints = mapOf(
             EncodeHintType.MARGIN to 1,
             EncodeHintType.CHARACTER_SET to "UTF-8",
@@ -24,6 +24,9 @@ object QrCodeHelper {
                 pixels[offset + x] = if (matrix.get(x, y)) fg else bg
             }
         }
-        Bitmap.createBitmap(pixels, sizePx, sizePx, Bitmap.Config.ARGB_8888).asImageBitmap()
+        Bitmap.createBitmap(pixels, sizePx, sizePx, Bitmap.Config.ARGB_8888)
     }.getOrNull()
+
+    fun generate(content: String, sizePx: Int = 512): ImageBitmap? =
+        generateBitmap(content, sizePx)?.asImageBitmap()
 }

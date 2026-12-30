@@ -39,7 +39,9 @@ object ForpetColors {
     val DarkDanger = Color(0xFFFFABAB)
 
     // Status pills (Light)
-    val LightWaitingFg = Color(0xFFB45309)
+    // Darkened waiting fg from #B45309 (4.31:1) to #9A4306 (5.67:1) to pass WCAG AA on #FCEBD9
+    val LightWaitingFg = Color(0xFF9A4306)
+    val LightOnWaitingFg = Color(0xFFFFFFFF)
     val LightWaitingBg = Color(0xFFFCEBD9)
     val LightConfirmedFg = Color(0xFF166534)
     val LightConfirmedBg = Color(0xFFD8F3E5)
@@ -52,6 +54,7 @@ object ForpetColors {
 
     // Status pills (Dark)
     val DarkWaitingFg = Color(0xFFFFBE83)
+    val DarkOnWaitingFg = Color(0xFF2B1805)
     val DarkWaitingBg = Color(0xFF472D16)
     val DarkConfirmedFg = Color(0xFF96E7AF)
     val DarkConfirmedBg = Color(0xFF163A2A)

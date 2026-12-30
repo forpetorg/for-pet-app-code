@@ -4,6 +4,7 @@ import com.forpet.app.BuildConfig
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -20,6 +21,7 @@ import java.net.URL
 object BackendClient {
     @Volatile
     private var lastWarmUpAtMillis: Long = 0L
+    private val warmUpMutex = Mutex()
     private const val WARM_UP_COOLDOWN_MS: Long = 10L * 60L * 1000L // At most once per 10 min
 
     val usesExternalServer: Boolean
@@ -28,28 +30,43 @@ object BackendClient {
     /**
      * Silent, throttled on-intent warm-up ping (`GET /health`) so Render Free wakes up while
      * the user is browsing a provider page instead of waiting when they tap Book.
+     * Uses a non-blocking mutex so concurrent callers share a single in-flight request.
      */
-    suspend fun warmUp() {
-        val baseUrl = BuildConfig.BACKEND_BASE_URL.trim().trimEnd('/')
+    suspend fun warmUp(
+        baseUrlOverride: String? = null,
+        pinger: suspend (String) -> Boolean = ::pingHealth,
+    ) {
+        val baseUrl = (baseUrlOverride ?: BuildConfig.BACKEND_BASE_URL).trim().trimEnd('/')
         if (baseUrl.isEmpty()) return
-        val now = System.currentTimeMillis()
-        if (now - lastWarmUpAtMillis < WARM_UP_COOLDOWN_MS) return
-        withContext(Dispatchers.IO) {
-            val ok = runCatching {
-                val conn = (URL("$baseUrl/health").openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = 5_000
-                    readTimeout = 45_000
-                }
-                try {
-                    conn.responseCode in 200..299
-                } finally {
-                    conn.disconnect()
-                }
-            }.getOrDefault(false)
+        if (!warmUpMutex.tryLock()) return
+        try {
+            val now = System.currentTimeMillis()
+            if (now - lastWarmUpAtMillis < WARM_UP_COOLDOWN_MS) return
+            val ok = withContext(Dispatchers.IO) {
+                runCatching { pinger(baseUrl) }.getOrDefault(false)
+            }
             if (ok) {
                 lastWarmUpAtMillis = System.currentTimeMillis()
             }
+        } finally {
+            warmUpMutex.unlock()
+        }
+    }
+
+    internal fun resetWarmUpCooldownForTests() {
+        lastWarmUpAtMillis = 0L
+    }
+
+    private fun pingHealth(baseUrl: String): Boolean {
+        val conn = (URL("$baseUrl/health").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 5_000
+            readTimeout = 45_000
+        }
+        return try {
+            conn.responseCode in 200..299
+        } finally {
+            conn.disconnect()
         }
     }
 

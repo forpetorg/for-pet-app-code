@@ -141,8 +141,8 @@ dependencies {
   // Preferences DataStore
   implementation(libs.androidx.datastore.preferences)
 
-  // Free Interactive Map (OpenStreetMap - zero API key required)
-  implementation(libs.osmdroid.android)
+  // 60fps GPU-accelerated vector maps (MapLibre Native Open Source - zero API key/watermark)
+  implementation(libs.maplibre.android)
 
   // On-device QR code generator for Pet QR ID tags (zero network/API keys)
   implementation(libs.zxing.core)

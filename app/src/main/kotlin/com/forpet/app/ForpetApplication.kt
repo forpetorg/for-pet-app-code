@@ -4,7 +4,7 @@ import android.app.Application
 import com.forpet.app.core.config.RemoteConfigManager
 import com.forpet.app.core.notifications.ForpetNotificationHelper
 import com.forpet.app.data.firebase.FirebaseClient
-import org.osmdroid.config.Configuration
+import org.maplibre.android.MapLibre
 
 class ForpetApplication : Application() {
     override fun onCreate() {
@@ -12,14 +12,8 @@ class ForpetApplication : Application() {
         System.setProperty("java.net.preferIPv4Stack", "true")
         System.setProperty("java.net.preferIPv6Addresses", "false")
         super.onCreate()
-        // Required by OpenStreetMap tile servers so tiles load reliably.
-        val osmConfig = Configuration.getInstance()
-        osmConfig.userAgentValue = "forpet/1.0 (${BuildConfig.APPLICATION_ID})"
-        // Keep up to 150 MB of offline map tiles on disk so downloaded packs stay available offline.
-        osmConfig.osmdroidBasePath = java.io.File(filesDir, "osmdroid")
-        osmConfig.osmdroidTileCache = java.io.File(osmConfig.osmdroidBasePath, "tiles")
-        osmConfig.tileFileSystemCacheMaxBytes = 150L * 1024L * 1024L
-        osmConfig.tileFileSystemCacheTrimBytes = 120L * 1024L * 1024L
+        // Initialize MapLibre Native GPU vector map renderer (zero API key required).
+        MapLibre.getInstance(this)
         FirebaseClient.configure()
         RemoteConfigManager.initialize()
         ForpetNotificationHelper.ensureChannels(this)

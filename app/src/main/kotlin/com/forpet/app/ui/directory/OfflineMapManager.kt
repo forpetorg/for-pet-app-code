@@ -1,74 +1,85 @@
 package com.forpet.app.ui.directory
 
 import android.content.Context
-import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.cachemanager.CacheManager
-import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
-import org.osmdroid.tileprovider.tilesource.TileSourcePolicy
-import org.osmdroid.tileprovider.tilesource.XYTileSource
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.views.MapView
+import android.os.Handler
+import android.os.Looper
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.offline.OfflineManager
+import org.maplibre.android.offline.OfflineRegion
+import org.maplibre.android.offline.OfflineRegionError
+import org.maplibre.android.offline.OfflineRegionStatus
+import org.maplibre.android.offline.OfflineTilePyramidRegionDefinition
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
+
+enum class MapStyleOption(
+    val id: String,
+    val label: String,
+    val styleUrl: String,
+) {
+    CLEAN("liberty", "Clean", "https://tiles.openfreemap.org/styles/liberty"),
+    MINIMAL("positron", "Minimal", "https://tiles.openfreemap.org/styles/positron"),
+    DARK("dark", "Dark", "https://tiles.openfreemap.org/styles/dark");
+
+    companion object {
+        fun fromId(id: String?): MapStyleOption =
+            entries.firstOrNull { it.id == id } ?: CLEAN
+    }
+}
 
 data class OfflineMapPack(
     val id: String,
     val title: String,
     val subtitle: String,
-    val bounds: BoundingBox,
-    val minZoom: Int,
-    val maxZoom: Int,
+    val bounds: LatLngBounds,
+    val minZoom: Double,
+    val maxZoom: Double,
     val approxSizeLabel: String,
 )
 
+/**
+ * Manages OpenFreeMap vector styles (zero API key, zero watermark) and MapLibre native
+ * offline vector tile packs stored inside `mbgl-offline.db`.
+ */
 object OfflineMapManager {
-    private const val PREFS_NAME = "forpet_offline_maps"
+    private const val PREFS_NAME = "forpet_offline_maps_v2"
     private const val KEY_DOWNLOADED_PACKS = "downloaded_packs"
-
-    /**
-     * Free Humanitarian OpenStreetMap street tiles (zero API key required).
-     * Clean, high-contrast road & hospital styling that supports polite offline caching
-     * without throwing TileSourcePolicyException inside CacheManager.
-     */
-    val forpetTileSource: OnlineTileSourceBase = XYTileSource(
-        "ForpetStreetHOT",
-        0,
-        19,
-        256,
-        ".png",
-        arrayOf(
-            "https://a.tile.openstreetmap.fr/hot/",
-            "https://b.tile.openstreetmap.fr/hot/",
-            "https://c.tile.openstreetmap.fr/hot/",
-        ),
-        "© OpenStreetMap contributors, Tiles style by Humanitarian OpenStreetMap Team",
-        TileSourcePolicy(
-            2,
-            TileSourcePolicy.FLAG_USER_AGENT_MEANINGFUL or
-                TileSourcePolicy.FLAG_USER_AGENT_NORMALIZED,
-        ),
-    )
+    private const val KEY_MAP_STYLE = "map_style"
 
     val packs: List<OfflineMapPack> = listOf(
         OfflineMapPack(
             id = "kukatpally",
             title = "Kukatpally & Nearby",
-            subtitle = "KPHB, Pragathi Nagar, Nizampet, Bachupally & Miyapur (zoom 12–15)",
-            bounds = BoundingBox(17.560, 78.440, 17.460, 78.345),
-            minZoom = 12,
-            maxZoom = 15,
-            approxSizeLabel = "~3–5 MB",
+            subtitle = "KPHB, Pragathi Nagar, Nizampet, Bachupally & Miyapur (vector zoom 11–16)",
+            bounds = LatLngBounds.from(17.560, 78.440, 17.460, 78.345),
+            minZoom = 11.0,
+            maxZoom = 16.0,
+            approxSizeLabel = "~6–12 MB",
         ),
         OfflineMapPack(
             id = "hyderabad",
             title = "Greater Hyderabad",
-            subtitle = "Kukatpally, Madhapur, Jubilee/Banjara Hills, Secunderabad (zoom 11–14)",
-            bounds = BoundingBox(17.560, 78.555, 17.345, 78.320),
-            minZoom = 11,
-            maxZoom = 14,
-            approxSizeLabel = "~5–8 MB",
+            subtitle = "Kukatpally, Madhapur, Jubilee/Banjara Hills, Secunderabad (vector zoom 10–15)",
+            bounds = LatLngBounds.from(17.560, 78.565, 17.345, 78.320),
+            minZoom = 10.0,
+            maxZoom = 15.0,
+            approxSizeLabel = "~12–22 MB",
         ),
     )
+
+    fun getSelectedStyle(context: Context): MapStyleOption {
+        val id = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_MAP_STYLE, MapStyleOption.CLEAN.id)
+        return MapStyleOption.fromId(id)
+    }
+
+    fun setSelectedStyle(context: Context, style: MapStyleOption) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_MAP_STYLE, style.id)
+            .apply()
+    }
 
     fun getDownloadedPackIds(context: Context): Set<String> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -81,80 +92,105 @@ object OfflineMapManager {
         prefs.edit().putStringSet(KEY_DOWNLOADED_PACKS, updated).apply()
     }
 
-    fun clearAllOfflineData(context: Context) {
-        val cacheDir = Configuration.getInstance().osmdroidTileCache
-        if (cacheDir != null && cacheDir.exists()) {
-            cacheDir.deleteRecursively()
-            cacheDir.mkdirs()
-        }
+    fun clearAllOfflineData(context: Context, onComplete: () -> Unit = {}) {
+        val mainHandler = Handler(Looper.getMainLooper())
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_DOWNLOADED_PACKS)
             .apply()
+        val offlineManager = OfflineManager.getInstance(context)
+        offlineManager.listOfflineRegions(object : OfflineManager.ListOfflineRegionsCallback {
+            override fun onList(offlineRegions: Array<OfflineRegion>?) {
+                val regions = offlineRegions ?: emptyArray()
+                if (regions.isEmpty()) {
+                    mainHandler.post(onComplete)
+                    return
+                }
+                var remaining = regions.size
+                for (region in regions) {
+                    region.delete(object : OfflineRegion.OfflineRegionDeleteCallback {
+                        override fun onDelete() {
+                            if (--remaining <= 0) mainHandler.post(onComplete)
+                        }
+
+                        override fun onError(error: String) {
+                            if (--remaining <= 0) mainHandler.post(onComplete)
+                        }
+                    })
+                }
+            }
+
+            override fun onError(error: String) {
+                mainHandler.post(onComplete)
+            }
+        })
     }
 
-    fun getCacheSizeLabel(): String {
-        val bytes = directorySizeBytes(Configuration.getInstance().osmdroidTileCache)
+    fun getCacheSizeLabel(context: Context): String {
+        val dbFile = File(context.filesDir, "mbgl-offline.db")
+        val bytes = if (dbFile.exists()) dbFile.length() else 0L
         if (bytes < 1024L) return "0 MB"
         val mb = bytes.toDouble() / (1024.0 * 1024.0)
         return if (mb < 0.1) "< 0.1 MB" else String.format(Locale.US, "%.1f MB", mb)
     }
 
-    private fun directorySizeBytes(dir: File?): Long {
-        if (dir == null || !dir.exists()) return 0L
-        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-    }
-
     fun startDownload(
-        mapView: MapView,
+        context: Context,
         pack: OfflineMapPack,
+        style: MapStyleOption,
         onProgress: (completed: Int, total: Int) -> Unit,
-        onFinished: (success: Boolean, errors: Int) -> Unit,
-    ): CacheManager? {
-        return runCatching {
-            val manager = CacheManager(mapView)
-            var maxTiles = manager.possibleTilesInArea(pack.bounds, pack.minZoom, pack.maxZoom).coerceAtLeast(1)
-            val callback = object : CacheManager.CacheManagerCallback {
-                override fun onTaskComplete() {
-                    onFinished(true, 0)
+        onFinished: (success: Boolean, errorMessage: String?) -> Unit,
+    ): OfflineRegion? {
+        val mainHandler = Handler(Looper.getMainLooper())
+        val density = context.resources.displayMetrics.density
+        val definition = OfflineTilePyramidRegionDefinition(
+            style.styleUrl,
+            pack.bounds,
+            pack.minZoom,
+            pack.maxZoom,
+            density,
+        )
+        val metadata = JSONObject().put("packId", pack.id).toString().toByteArray(Charsets.UTF_8)
+        var createdRegion: OfflineRegion? = null
+
+        OfflineManager.getInstance(context).createOfflineRegion(
+            definition,
+            metadata,
+            object : OfflineManager.CreateOfflineRegionCallback {
+                override fun onCreate(offlineRegion: OfflineRegion) {
+                    createdRegion = offlineRegion
+                    offlineRegion.setObserver(object : OfflineRegion.OfflineRegionObserver {
+                        override fun onStatusChanged(status: OfflineRegionStatus) {
+                            val completed = status.completedResourceCount.toInt()
+                            val required = status.requiredResourceCount.toInt().coerceAtLeast(1)
+                            mainHandler.post { onProgress(completed, required) }
+                            if (status.isComplete) {
+                                offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
+                                markPackDownloaded(context, pack.id)
+                                mainHandler.post { onFinished(true, null) }
+                            }
+                        }
+
+                        override fun onError(error: OfflineRegionError) {
+                            offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
+                            mainHandler.post { onFinished(false, error.message) }
+                        }
+
+                        override fun mapboxTileCountLimitExceeded(limit: Long) {
+                            offlineRegion.setDownloadState(OfflineRegion.STATE_INACTIVE)
+                            mainHandler.post { onFinished(false, "Offline tile limit exceeded ($limit).") }
+                        }
+                    })
+                    offlineRegion.setDownloadState(OfflineRegion.STATE_ACTIVE)
                 }
 
-                override fun onTaskFailed(errors: Int) {
-                    onFinished(errors < maxTiles / 2, errors)
+                override fun onError(error: String) {
+                    mainHandler.post { onFinished(false, error) }
                 }
-
-                override fun updateProgress(
-                    progress: Int,
-                    currentZoomLevel: Int,
-                    zoomMin: Int,
-                    zoomMax: Int,
-                ) {
-                    if (progress > maxTiles) maxTiles = progress
-                    onProgress(progress, maxTiles)
-                }
-
-                override fun downloadStarted() {
-                    onProgress(0, maxTiles)
-                }
-
-                override fun setPossibleTilesInArea(total: Int) {
-                    if (total > 0) {
-                        maxTiles = total
-                        onProgress(0, total)
-                    }
-                }
-            }
-            manager.downloadAreaAsyncNoUI(
-                mapView.context,
-                pack.bounds,
-                pack.minZoom,
-                pack.maxZoom,
-                callback,
-            )
-            manager
-        }.getOrElse {
-            onFinished(false, 1)
-            null
-        }
+            },
+        )
+        return createdRegion
     }
+
+    val HYDERABAD_CENTER: LatLng = LatLng(17.4948, 78.3996)
 }

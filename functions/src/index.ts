@@ -21,6 +21,104 @@ const ALLOWED_SERVICE_TYPES = new Set([
   "sitting",
 ]);
 
+const CHAT_ALLOWED_BOOKING_STATUSES = new Set([
+  "waiting",
+  "confirmed",
+  "completed",
+]);
+
+const DEFAULT_DURATION_MINUTES = 30;
+const MAX_DURATION_MINUTES = 1440;
+const PHONE_GRACE_MS = 24 * 60 * 60 * 1000;
+
+function toMillis(value: unknown): number | null {
+  if (value instanceof Timestamp) {
+    return value.toMillis();
+  }
+  if (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { toMillis?: unknown }).toMillis === "function"
+  ) {
+    const ms = (value as { toMillis: () => number }).toMillis();
+    return typeof ms === "number" && Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+function validateDurationMinutes(value: unknown): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isFinite(value) ||
+    value < 1 ||
+    value > MAX_DURATION_MINUTES
+  ) {
+    throw new HttpsError(
+      "failed-precondition",
+      "Service duration must be between 1 and 1440 minutes.",
+    );
+  }
+  return Math.round(value);
+}
+
+function intervalsOverlap(
+  startAMs: number,
+  endAMs: number,
+  startBMs: number,
+  endBMs: number,
+): boolean {
+  return startAMs < endBMs && startBMs < endAMs;
+}
+
+function resolveBookingIntervalMs(
+  bookingData: DocumentData,
+  fallbackDurationMinutes = DEFAULT_DURATION_MINUTES,
+): { startMs: number; endMs: number } | null {
+  const providerSnap = bookingData.providerSnapshot as Record<string, unknown> | undefined;
+  const serviceSnap = bookingData.serviceSnapshot as Record<string, unknown> | undefined;
+  const startMs = toMillis(providerSnap?.slotStartAt);
+  if (startMs === null) return null;
+
+  const explicitEndMs = toMillis(providerSnap?.slotEndAt);
+  if (explicitEndMs !== null && explicitEndMs > startMs) {
+    return { startMs, endMs: explicitEndMs };
+  }
+
+  const rawDuration = serviceSnap?.durationMinutes;
+  const durationMinutes =
+    typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration > 0
+      ? rawDuration
+      : fallbackDurationMinutes;
+  return {
+    startMs,
+    endMs: startMs + durationMinutes * 60_000,
+  };
+}
+
+function isSlotCoveredByOtherConfirmedBooking(
+  slotId: string,
+  slotStartMs: number | null,
+  confirmedBookings: Array<{ id: string; data: DocumentData }>,
+  cancelledBookingId: string,
+): boolean {
+  for (const other of confirmedBookings) {
+    if (other.id === cancelledBookingId) continue;
+    if (other.data.status !== "confirmed") continue;
+
+    if (other.data.slotId === slotId) return true;
+    const blocked = other.data.blockedSlotIds;
+    if (Array.isArray(blocked) && blocked.includes(slotId)) return true;
+
+    if (slotStartMs !== null) {
+      const interval = resolveBookingIntervalMs(other.data);
+      if (interval && slotStartMs >= interval.startMs && slotStartMs < interval.endMs) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function requireAuthUid(request: { auth?: { uid: string } | null }): string {
   if (!request.auth?.uid) {
     throw new HttpsError("unauthenticated", "Please sign in to continue.");
@@ -83,6 +181,16 @@ export const createBookingRequest = onCall(async (request) => {
   const rawNote =
     typeof request.data?.note === "string" ? request.data.note.trim() : "";
   const ownerNote = rawNote.slice(0, 300);
+  const expectedPriceInr =
+    typeof request.data?.expectedPriceInr === "number" &&
+    Number.isFinite(request.data.expectedPriceInr)
+      ? request.data.expectedPriceInr
+      : null;
+  const expectedDurationMinutes =
+    typeof request.data?.expectedDurationMinutes === "number" &&
+    Number.isFinite(request.data.expectedDurationMinutes)
+      ? Math.round(request.data.expectedDurationMinutes)
+      : null;
 
   if (providerUid.startsWith("example-")) {
     throw new HttpsError(
@@ -159,10 +267,46 @@ export const createBookingRequest = onCall(async (request) => {
       );
     }
 
+    const reqStartMs = toMillis(slotData.startAt);
+    if (reqStartMs === null) {
+      throw new HttpsError(
+        "failed-precondition",
+        "This time slot is missing a valid start time.",
+      );
+    }
+    if (reqStartMs <= Date.now()) {
+      throw new HttpsError(
+        "failed-precondition",
+        "This time slot has already passed.",
+      );
+    }
+
     const providerData = providerSnap.data() as DocumentData;
     if (!ALLOWED_SERVICE_TYPES.has(providerData.serviceType)) {
       throw new HttpsError("failed-precondition", "Invalid provider service type.");
     }
+
+    const serviceData = serviceSnap.data() as DocumentData;
+    const durationMinutes = validateDurationMinutes(serviceData.durationMinutes);
+    if (
+      expectedPriceInr !== null &&
+      typeof serviceData.priceInr === "number" &&
+      Math.abs(serviceData.priceInr - expectedPriceInr) > 0.001
+    ) {
+      throw new HttpsError(
+        "failed-precondition",
+        "This service price changed. Please review the latest price before booking.",
+      );
+    }
+    if (expectedDurationMinutes !== null && durationMinutes !== expectedDurationMinutes) {
+      throw new HttpsError(
+        "failed-precondition",
+        "This service duration changed. Please review the updated duration before booking.",
+      );
+    }
+    const reqEndMs = reqStartMs + durationMinutes * 60_000;
+    const slotStartTs = Timestamp.fromMillis(reqStartMs);
+    const slotEndTs = Timestamp.fromMillis(reqEndMs);
 
     const existingQuery = db
       .collection("bookings")
@@ -170,7 +314,27 @@ export const createBookingRequest = onCall(async (request) => {
       .where("providerUid", "==", providerUid)
       .where("slotId", "==", slotId)
       .where("status", "==", "waiting");
-    const existingSnap = await tx.get(existingQuery);
+    const confirmedQuery = db
+      .collection("bookings")
+      .where("providerUid", "==", providerUid)
+      .where("status", "==", "confirmed");
+    const ownerConfirmedQuery = db
+      .collection("bookings")
+      .where("ownerUid", "==", ownerUid)
+      .where("status", "==", "confirmed");
+    const overlappingSlotsQuery = providerRef
+      .collection("openTimes")
+      .where("startAt", ">=", slotStartTs)
+      .where("startAt", "<", slotEndTs);
+
+    const [existingSnap, confirmedSnap, ownerConfirmedSnap, overlappingSlotsSnap] =
+      await Promise.all([
+        tx.get(existingQuery),
+        tx.get(confirmedQuery),
+        tx.get(ownerConfirmedQuery),
+        tx.get(overlappingSlotsQuery),
+      ]);
+
     if (!existingSnap.empty) {
       throw new HttpsError(
         "already-exists",
@@ -178,7 +342,36 @@ export const createBookingRequest = onCall(async (request) => {
       );
     }
 
-    const serviceData = serviceSnap.data() as DocumentData;
+    for (const confirmedDoc of confirmedSnap.docs) {
+      const interval = resolveBookingIntervalMs(confirmedDoc.data(), DEFAULT_DURATION_MINUTES);
+      if (interval && intervalsOverlap(interval.startMs, interval.endMs, reqStartMs, reqEndMs)) {
+        throw new HttpsError(
+          "failed-precondition",
+          "This time overlaps an existing confirmed booking for the selected service duration.",
+        );
+      }
+    }
+
+    for (const ownerDoc of ownerConfirmedSnap.docs) {
+      if (ownerDoc.get("petSnapshot")?.petId !== petId) continue;
+      const interval = resolveBookingIntervalMs(ownerDoc.data(), DEFAULT_DURATION_MINUTES);
+      if (interval && intervalsOverlap(interval.startMs, interval.endMs, reqStartMs, reqEndMs)) {
+        throw new HttpsError(
+          "already-exists",
+          "This pet already has a confirmed booking that overlaps this time.",
+        );
+      }
+    }
+
+    for (const sDoc of overlappingSlotsSnap.docs) {
+      if (sDoc.get("status") === "booked") {
+        throw new HttpsError(
+          "failed-precondition",
+          "This time overlaps an already booked time slot for the selected service duration.",
+        );
+      }
+    }
+
     const petData = petSnap.data() as DocumentData;
     const now = FieldValue.serverTimestamp();
 
@@ -189,14 +382,14 @@ export const createBookingRequest = onCall(async (request) => {
       status: "waiting",
       ownerName,
       ownerNote,
-      // ownerPhone is intentionally NOT written while waiting!
+      // ownerPhone is intentionally NOT written while waiting (stored in private/contact on confirm)
       ownerDeleted: false,
       providerDeleted: false,
       reviewSubmitted: false,
       serviceSnapshot: {
         serviceId,
         name: serviceData.name,
-        durationMinutes: serviceData.durationMinutes,
+        durationMinutes,
         priceInr: serviceData.priceInr,
       },
       petSnapshot: {
@@ -226,10 +419,8 @@ export const createBookingRequest = onCall(async (request) => {
             : "",
         slotDateKey: slotData.dateKey,
         slotTimeLabel: slotData.timeLabel,
-        slotStartAt:
-          slotData.startAt instanceof Timestamp
-            ? slotData.startAt
-            : Timestamp.now(),
+        slotStartAt: slotStartTs,
+        slotEndAt: slotEndTs,
       },
       createdAt: now,
       updatedAt: now,
@@ -253,6 +444,7 @@ export const confirmBooking = onCall(async (request) => {
   let autoDeclinedCount = 0;
 
   await db.runTransaction(async (tx) => {
+    autoDeclinedCount = 0;
     const bookingSnap = await tx.get(bookingRef);
     if (!bookingSnap.exists) {
       throw new HttpsError("not-found", "Booking request not found.");
@@ -271,23 +463,58 @@ export const confirmBooking = onCall(async (request) => {
       );
     }
 
-    const slotRef = db
-      .collection("providers")
-      .doc(providerUid)
-      .collection("openTimes")
-      .doc(booking.slotId);
+    const providerRef = db.collection("providers").doc(providerUid);
+    const slotRef = providerRef.collection("openTimes").doc(booking.slotId);
     const ownerRef = db.collection("users").doc(booking.ownerUid);
 
-    const competingQuery = db
+    const reqInterval = resolveBookingIntervalMs(booking, DEFAULT_DURATION_MINUTES);
+    if (!reqInterval) {
+      throw new HttpsError(
+        "failed-precondition",
+        "This booking request is missing a valid start time.",
+      );
+    }
+    const { startMs: reqStartMs, endMs: reqEndMs } = reqInterval;
+    if (reqStartMs <= Date.now()) {
+      throw new HttpsError(
+        "failed-precondition",
+        "This booking request has already expired and cannot be confirmed.",
+      );
+    }
+    const startTs = Timestamp.fromMillis(reqStartMs);
+    const endTs = Timestamp.fromMillis(reqEndMs);
+
+    const confirmedBookingsQuery = db
       .collection("bookings")
       .where("providerUid", "==", providerUid)
-      .where("slotId", "==", booking.slotId)
+      .where("status", "==", "confirmed");
+    const ownerConfirmedQuery = db
+      .collection("bookings")
+      .where("ownerUid", "==", booking.ownerUid)
+      .where("status", "==", "confirmed");
+    const waitingBookingsQuery = db
+      .collection("bookings")
+      .where("providerUid", "==", providerUid)
       .where("status", "==", "waiting");
+    const overlappingSlotsQuery = providerRef
+      .collection("openTimes")
+      .where("startAt", ">=", startTs)
+      .where("startAt", "<", endTs);
 
-    const [slotSnap, ownerSnap, competingSnap] = await Promise.all([
+    const [
+      slotSnap,
+      ownerSnap,
+      confirmedSnap,
+      ownerConfirmedSnap,
+      waitingSnap,
+      overlappingSlotsSnap,
+    ] = await Promise.all([
       tx.get(slotRef),
       tx.get(ownerRef),
-      tx.get(competingQuery),
+      tx.get(confirmedBookingsQuery),
+      tx.get(ownerConfirmedQuery),
+      tx.get(waitingBookingsQuery),
+      tx.get(overlappingSlotsQuery),
     ]);
 
     if (!slotSnap.exists) {
@@ -303,6 +530,41 @@ export const confirmBooking = onCall(async (request) => {
       );
     }
 
+    for (const confirmedDoc of confirmedSnap.docs) {
+      const interval = resolveBookingIntervalMs(confirmedDoc.data(), DEFAULT_DURATION_MINUTES);
+      if (interval && intervalsOverlap(interval.startMs, interval.endMs, reqStartMs, reqEndMs)) {
+        throw new HttpsError(
+          "failed-precondition",
+          "This booking overlaps an existing confirmed booking.",
+        );
+      }
+    }
+
+    const requestedPetId =
+      typeof booking.petSnapshot?.petId === "string" ? booking.petSnapshot.petId : "";
+    if (requestedPetId.length > 0) {
+      for (const ownerDoc of ownerConfirmedSnap.docs) {
+        if (ownerDoc.id === bookingId) continue;
+        if (ownerDoc.get("petSnapshot")?.petId !== requestedPetId) continue;
+        const interval = resolveBookingIntervalMs(ownerDoc.data(), DEFAULT_DURATION_MINUTES);
+        if (interval && intervalsOverlap(interval.startMs, interval.endMs, reqStartMs, reqEndMs)) {
+          throw new HttpsError(
+            "failed-precondition",
+            "This pet already has another confirmed booking at an overlapping time.",
+          );
+        }
+      }
+    }
+
+    for (const sDoc of overlappingSlotsSnap.docs) {
+      if (sDoc.get("status") !== "open") {
+        throw new HttpsError(
+          "failed-precondition",
+          "An overlapping time slot is already booked.",
+        );
+      }
+    }
+
     const ownerPhone =
       ownerSnap.exists && typeof ownerSnap.get("phone") === "string"
         ? ownerSnap.get("phone").trim()
@@ -315,22 +577,48 @@ export const confirmBooking = onCall(async (request) => {
         : booking.ownerName ?? "Pet Owner";
 
     const now = FieldValue.serverTimestamp();
+    const phoneExpiresAt = Timestamp.fromMillis(reqEndMs + PHONE_GRACE_MS);
 
-    tx.update(slotRef, {
-      status: "booked",
-      updatedAt: now,
+    const slotsToBook = new Map<string, FirebaseFirestore.DocumentReference>();
+    slotsToBook.set(slotRef.id, slotRef);
+    for (const sDoc of overlappingSlotsSnap.docs) {
+      slotsToBook.set(sDoc.id, sDoc.ref);
+    }
+    const blockedSlotIds: string[] = [];
+    for (const [id, ref] of slotsToBook) {
+      tx.update(ref, { status: "booked", updatedAt: now });
+      blockedSlotIds.push(id);
+    }
+
+    const contactRef = bookingRef.collection("private").doc("contact");
+    tx.set(contactRef, {
+      ownerUid: typeof booking.ownerUid === "string" ? booking.ownerUid : "",
+      providerUid,
+      ownerPhone,
+      status: "confirmed",
+      expiresAt: phoneExpiresAt,
     });
 
     tx.update(bookingRef, {
       status: "confirmed",
       ownerName,
-      ownerPhone,
+      blockedSlotIds,
+      ownerPhoneExpiresAt: phoneExpiresAt,
+      ownerPhoneHidden: false,
       confirmedAt: now,
       updatedAt: now,
     });
 
-    for (const doc of competingSnap.docs) {
-      if (doc.id !== bookingId) {
+    for (const doc of waitingSnap.docs) {
+      if (doc.id === bookingId) continue;
+      const wData = doc.data();
+      const wInterval = resolveBookingIntervalMs(wData, DEFAULT_DURATION_MINUTES);
+      const sameSlot = wData.slotId === booking.slotId;
+      const overlaps =
+        sameSlot ||
+        (wInterval !== null &&
+          intervalsOverlap(wInterval.startMs, wInterval.endMs, reqStartMs, reqEndMs));
+      if (overlaps) {
         tx.update(doc.ref, {
           status: "declined",
           declineReason: "This time slot was confirmed for another booking.",
@@ -388,41 +676,128 @@ export const declineBooking = onCall(async (request) => {
 });
 
 /**
- * Pet owner cancels a booking request ONLY while it is still waiting.
+ * Pet owner or provider cancels a waiting or confirmed booking.
+ * Releases blocked future slots when cancelling a confirmed booking.
  */
 export const cancelBooking = onCall(async (request) => {
-  const ownerUid = requireAuthUid(request);
+  const uid = requireAuthUid(request);
   const bookingId = requireNonEmptyString(request.data?.bookingId, "bookingId");
+  const rawReason =
+    typeof request.data?.reason === "string" ? request.data.reason.trim().slice(0, 240) : "";
+  const expectedStatus =
+    typeof request.data?.expectedStatus === "string"
+      ? request.data.expectedStatus.trim()
+      : "";
 
   const bookingRef = db.collection("bookings").doc(bookingId);
+  let reopenedSlotsCount = 0;
 
   await db.runTransaction(async (tx) => {
+    reopenedSlotsCount = 0;
     const snap = await tx.get(bookingRef);
     if (!snap.exists) {
       throw new HttpsError("not-found", "Booking request not found.");
     }
     const booking = snap.data() as DocumentData;
-    if (booking.ownerUid !== ownerUid) {
+    const isOwner = booking.ownerUid === uid;
+    const isProvider = booking.providerUid === uid;
+    if (!isOwner && !isProvider) {
       throw new HttpsError(
         "permission-denied",
-        "Only the pet owner can cancel this booking request.",
+        "Only the booking owner or provider can cancel this booking.",
       );
     }
-    if (booking.status !== "waiting") {
+    if (expectedStatus.length > 0 && booking.status !== expectedStatus) {
       throw new HttpsError(
         "failed-precondition",
-        "You can only cancel a booking while it is still waiting.",
+        "This booking status changed. Please refresh and try again.",
       );
     }
+    if (isProvider && booking.status === "waiting") {
+      throw new HttpsError(
+        "failed-precondition",
+        "Please decline waiting requests instead of cancelling.",
+      );
+    }
+    if (booking.status !== "waiting" && booking.status !== "confirmed") {
+      throw new HttpsError(
+        "failed-precondition",
+        "Only waiting or confirmed bookings can be cancelled.",
+      );
+    }
+
+    const cancelledBy: "owner" | "provider" = isOwner ? "owner" : "provider";
+    const slotIdsToReopen: string[] = [];
+    if (Array.isArray(booking.blockedSlotIds) && booking.blockedSlotIds.length > 0) {
+      for (const id of booking.blockedSlotIds) {
+        if (typeof id === "string" && id.length > 0 && !slotIdsToReopen.includes(id)) {
+          slotIdsToReopen.push(id);
+        }
+      }
+    } else if (typeof booking.slotId === "string" && booking.slotId.length > 0) {
+      slotIdsToReopen.push(booking.slotId);
+    }
+
+    let slotSnaps: FirebaseFirestore.DocumentSnapshot[] = [];
+    let otherConfirmedBookings: Array<{ id: string; data: DocumentData }> = [];
+
+    if (booking.status === "confirmed" && typeof booking.providerUid === "string") {
+      const openTimesCol = db
+        .collection("providers")
+        .doc(booking.providerUid)
+        .collection("openTimes");
+      const slotRefs = slotIdsToReopen.map((id) => openTimesCol.doc(id));
+      const confirmedQuery = db
+        .collection("bookings")
+        .where("providerUid", "==", booking.providerUid)
+        .where("status", "==", "confirmed");
+      const [confirmedSnap, ...fetchedSlots] = await Promise.all([
+        tx.get(confirmedQuery),
+        ...slotRefs.map((ref) => tx.get(ref)),
+      ]);
+      slotSnaps = fetchedSlots;
+      otherConfirmedBookings = confirmedSnap.docs.map((d) => ({ id: d.id, data: d.data() }));
+    }
+
     const now = FieldValue.serverTimestamp();
-    tx.update(bookingRef, {
+    const currentMs = Date.now();
+    for (const slotSnap of slotSnaps) {
+      if (!slotSnap.exists || slotSnap.get("status") !== "booked") continue;
+      const slotStartMs = toMillis(slotSnap.get("startAt"));
+      if (slotStartMs === null || slotStartMs <= currentMs) continue;
+      if (
+        !isSlotCoveredByOtherConfirmedBooking(
+          slotSnap.id,
+          slotStartMs,
+          otherConfirmedBookings,
+          bookingId,
+        )
+      ) {
+        tx.update(slotSnap.ref, { status: "open", updatedAt: now });
+        reopenedSlotsCount += 1;
+      }
+    }
+
+    tx.delete(bookingRef.collection("private").doc("contact"));
+    const cancelReason =
+      rawReason ||
+      (cancelledBy === "provider" ? "The provider cancelled this confirmed booking." : "");
+    const bookingUpdates: Record<string, unknown> = {
       status: "cancelled",
+      cancelledBy,
+      cancelReason,
+      ownerPhone: FieldValue.delete(),
+      ownerPhoneExpiresAt: FieldValue.delete(),
       cancelledAt: now,
       updatedAt: now,
-    });
+    };
+    if (cancelReason.length > 0) {
+      bookingUpdates.declineReason = cancelReason;
+    }
+    tx.update(bookingRef, bookingUpdates);
   });
 
-  return { status: "cancelled" };
+  return { status: "cancelled", reopenedSlotsCount };
 });
 
 /**
@@ -452,13 +827,23 @@ export const completeBooking = onCall(async (request) => {
         "Only confirmed bookings can be marked as completed.",
       );
     }
+    const slotStartMs = toMillis(booking.providerSnapshot?.slotStartAt);
+    if (slotStartMs !== null && slotStartMs > Date.now()) {
+      throw new HttpsError(
+        "failed-precondition",
+        "You cannot mark a booking completed before its scheduled visit time.",
+      );
+    }
     // All Firestore transaction reads MUST happen before writes.
     const ownerRef = db.collection("users").doc(booking.ownerUid);
     const ownerSnap = await tx.get(ownerRef);
 
     const now = FieldValue.serverTimestamp();
+    tx.delete(bookingRef.collection("private").doc("contact"));
     tx.update(bookingRef, {
       status: "completed",
+      ownerPhone: FieldValue.delete(),
+      ownerPhoneExpiresAt: FieldValue.delete(),
       completedAt: now,
       updatedAt: now,
     });
@@ -473,6 +858,137 @@ export const completeBooking = onCall(async (request) => {
   });
 
   return { status: "completed" };
+});
+
+/**
+ * Pet owner revokes phone number sharing on a confirmed booking.
+ */
+export const revokeBookingPhone = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const bookingId = requireNonEmptyString(request.data?.bookingId, "bookingId");
+  const bookingRef = db.collection("bookings").doc(bookingId);
+
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(bookingRef);
+    if (!snap.exists) {
+      throw new HttpsError("not-found", "Booking not found.");
+    }
+    const booking = snap.data() as DocumentData;
+    if (booking.ownerUid !== uid) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only the pet owner can hide their phone number.",
+      );
+    }
+    if (booking.status !== "confirmed") {
+      throw new HttpsError(
+        "failed-precondition",
+        "Phone sharing can only be hidden on confirmed bookings.",
+      );
+    }
+
+    const now = FieldValue.serverTimestamp();
+    tx.delete(bookingRef.collection("private").doc("contact"));
+    tx.update(bookingRef, {
+      ownerPhoneHidden: true,
+      ownerPhone: FieldValue.delete(),
+      ownerPhoneExpiresAt: FieldValue.delete(),
+      updatedAt: now,
+    });
+  });
+
+  return { hidden: true };
+});
+
+/**
+ * Booking participant sends a chat message (idempotent when clientMessageId is supplied).
+ */
+export const sendBookingMessage = onCall(async (request) => {
+  const uid = requireAuthUid(request);
+  const bookingId = requireNonEmptyString(request.data?.bookingId, "bookingId");
+  if (typeof request.data?.text !== "string") {
+    throw new HttpsError("invalid-argument", "Message must be 1–500 characters.");
+  }
+  const text = request.data.text.trim();
+  if (text.length < 1 || text.length > 500) {
+    throw new HttpsError("invalid-argument", "Message must be 1–500 characters.");
+  }
+
+  const rawClientMsgId =
+    typeof request.data?.clientMessageId === "string"
+      ? request.data.clientMessageId.trim()
+      : "";
+  const clientMessageId = /^[A-Za-z0-9_-]{8,64}$/.test(rawClientMsgId)
+    ? rawClientMsgId
+    : "";
+
+  const bookingRef = db.collection("bookings").doc(bookingId);
+  const userRef = db.collection("users").doc(uid);
+  const msgRef = clientMessageId
+    ? bookingRef.collection("messages").doc(clientMessageId)
+    : bookingRef.collection("messages").doc();
+
+  let duplicate = false;
+
+  await db.runTransaction(async (tx) => {
+    const [bookingSnap, userSnap, existingMsgSnap] = await Promise.all([
+      tx.get(bookingRef),
+      tx.get(userRef),
+      clientMessageId ? tx.get(msgRef) : Promise.resolve(null),
+    ]);
+
+    if (!bookingSnap.exists) {
+      throw new HttpsError("not-found", "Booking not found.");
+    }
+    const booking = bookingSnap.data() as DocumentData;
+    const isOwner = booking.ownerUid === uid;
+    const isProvider = booking.providerUid === uid;
+    if (!isOwner && !isProvider) {
+      throw new HttpsError(
+        "permission-denied",
+        "Only booking participants can send messages.",
+      );
+    }
+    if (booking.ownerDeleted === true || booking.providerDeleted === true) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Chat is closed because a participant deleted their account.",
+      );
+    }
+    if (!CHAT_ALLOWED_BOOKING_STATUSES.has(booking.status)) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Chat is closed for declined or cancelled bookings.",
+      );
+    }
+
+    if (existingMsgSnap && existingMsgSnap.exists) {
+      duplicate = true;
+      return;
+    }
+
+    const userDocName =
+      userSnap.exists && typeof userSnap.get("name") === "string"
+        ? userSnap.get("name").trim()
+        : "";
+    const fallbackName = isOwner
+      ? typeof booking.ownerName === "string"
+        ? booking.ownerName.trim()
+        : ""
+      : typeof booking.providerSnapshot?.businessName === "string"
+        ? booking.providerSnapshot.businessName.trim()
+        : "";
+    const senderName = (userDocName || fallbackName || "forpet User").slice(0, 80);
+
+    tx.set(msgRef, {
+      senderUid: uid,
+      senderName,
+      text,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  });
+
+  return { messageId: msgRef.id, sent: true, duplicate };
 });
 
 /**
@@ -734,8 +1250,9 @@ export const deleteAccount = onCall(async (request) => {
 
   const userRef = db.collection("users").doc(uid);
   const providerRef = db.collection("providers").doc(uid);
+  const currentMs = Date.now();
 
-  // 1. Cancel waiting owner bookings, anonymize owner identity on history & any submitted reviews.
+  // 1. Cancel waiting/future-confirmed owner bookings, release slots, delete messages & anonymize history.
   const ownerBookingsSnap = await db
     .collection("bookings")
     .where("ownerUid", "==", uid)
@@ -744,17 +1261,75 @@ export const deleteAccount = onCall(async (request) => {
     const ops: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
     for (const doc of ownerBookingsSnap.docs) {
       const status = doc.get("status");
+      const slotStartMs = toMillis(doc.get("providerSnapshot")?.slotStartAt);
       const updates: Record<string, unknown> = {
         ownerName: "Deleted user",
+        ownerNote: "",
         ownerPhone: FieldValue.delete(),
+        ownerPhoneExpiresAt: FieldValue.delete(),
         ownerDeleted: true,
+        petSnapshot: {
+          name: "Pet",
+          notes: "",
+          allergies: "",
+        },
         updatedAt: FieldValue.serverTimestamp(),
       };
       if (status === "waiting") {
         updates.status = "cancelled";
         updates.cancelledAt = FieldValue.serverTimestamp();
+        updates.cancelReason = "The pet owner account was deleted.";
+      } else if (status === "confirmed") {
+        const isFutureOrUnknown = slotStartMs === null || slotStartMs > currentMs;
+        if (isFutureOrUnknown || doc.get("providerDeleted") === true) {
+          updates.status = "cancelled";
+          updates.cancelledAt = FieldValue.serverTimestamp();
+          updates.cancelReason =
+            doc.get("providerDeleted") === true
+              ? "Both accounts were deleted."
+              : "The pet owner account was deleted.";
+          const providerId = doc.get("providerUid");
+          if (
+            isFutureOrUnknown &&
+            typeof providerId === "string" &&
+            providerId.length > 0 &&
+            doc.get("providerDeleted") !== true
+          ) {
+            const blockedIds: string[] = Array.isArray(doc.get("blockedSlotIds"))
+              ? doc.get("blockedSlotIds")
+              : typeof doc.get("slotId") === "string"
+                ? [doc.get("slotId")]
+                : [];
+            for (const sId of blockedIds) {
+              if (typeof sId === "string" && sId.length > 0) {
+                const sRef = db
+                  .collection("providers")
+                  .doc(providerId)
+                  .collection("openTimes")
+                  .doc(sId);
+                const sSnap = await sRef.get();
+                const sStartMs = toMillis(sSnap.get("startAt"));
+                if (
+                  sSnap.exists &&
+                  sSnap.get("status") === "booked" &&
+                  (sStartMs === null || sStartMs > currentMs)
+                ) {
+                  ops.push((batch) =>
+                    batch.update(sRef, {
+                      status: "open",
+                      updatedAt: FieldValue.serverTimestamp(),
+                    }),
+                  );
+                }
+              }
+            }
+          }
+        }
       }
-      ops.push((batch) => batch.update(doc.ref, updates));
+      ops.push((batch) => batch.set(doc.ref, updates, { merge: true }));
+      ops.push((batch) => batch.delete(doc.ref.collection("private").doc("contact")));
+
+      await deleteCollectionDocs(doc.ref.collection("messages"));
 
       if (doc.get("reviewSubmitted") === true && typeof doc.get("providerUid") === "string") {
         const reviewRef = db
@@ -762,57 +1337,98 @@ export const deleteAccount = onCall(async (request) => {
           .doc(doc.get("providerUid"))
           .collection("reviews")
           .doc(doc.id);
-        ops.push((batch) =>
-          batch.update(reviewRef, {
-            authorName: "Deleted user",
-          }),
-        );
+        const reviewSnap = await reviewRef.get();
+        if (reviewSnap.exists) {
+          ops.push((batch) =>
+            batch.update(reviewRef, {
+              authorName: "Deleted user",
+            }),
+          );
+        }
       }
     }
     await commitInChunks(ops);
   }
 
-  // 2. Decline waiting provider requests & anonymize provider name on historical bookings.
+  // 2. Decline waiting / cancel future-confirmed provider requests, delete messages & anonymize history.
   const providerBookingsSnap = await db
     .collection("bookings")
     .where("providerUid", "==", uid)
     .get();
   if (!providerBookingsSnap.empty) {
-    await commitInChunks(
-      providerBookingsSnap.docs.map((doc) => (batch) => {
-        const status = doc.get("status");
-        const updates: Record<string, unknown> = {
-          "providerSnapshot.businessName": "Deleted provider",
-          providerDeleted: true,
-          updatedAt: FieldValue.serverTimestamp(),
-        };
-        if (status === "waiting") {
-          updates.status = "declined";
-          updates.declineReason = "This provider account was deleted.";
-          updates.respondedAt = FieldValue.serverTimestamp();
+    for (const doc of providerBookingsSnap.docs) {
+      await deleteCollectionDocs(doc.ref.collection("messages"));
+    }
+    const ops: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
+    for (const doc of providerBookingsSnap.docs) {
+      const status = doc.get("status");
+      const slotStartMs = toMillis(doc.get("providerSnapshot")?.slotStartAt);
+      const updates: Record<string, unknown> = {
+        providerSnapshot: { businessName: "Deleted provider" },
+        ownerPhone: FieldValue.delete(),
+        ownerPhoneExpiresAt: FieldValue.delete(),
+        providerDeleted: true,
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+      if (status === "waiting") {
+        updates.status = "declined";
+        updates.declineReason = "This provider account was deleted.";
+        updates.respondedAt = FieldValue.serverTimestamp();
+      } else if (status === "confirmed") {
+        const isFutureOrUnknown = slotStartMs === null || slotStartMs > currentMs;
+        if (isFutureOrUnknown || doc.get("ownerDeleted") === true) {
+          updates.status = "cancelled";
+          updates.cancelledAt = FieldValue.serverTimestamp();
+          updates.cancelReason =
+            doc.get("ownerDeleted") === true
+              ? "Both accounts were deleted."
+              : "This provider account was deleted.";
         }
-        batch.update(doc.ref, updates);
-      }),
-    );
+      }
+      ops.push((batch) => batch.set(doc.ref, updates, { merge: true }));
+      ops.push((batch) => batch.delete(doc.ref.collection("private").doc("contact")));
+    }
+    await commitInChunks(ops);
   }
 
-  // 3. Remove subcollections and root documents.
+  // 3. Remove subcollections, community posts, support tickets, and root documents.
   await Promise.all([
     deleteCollectionDocs(userRef.collection("pets")),
     deleteCollectionDocs(userRef.collection("savedProviders")),
+    deleteCollectionDocs(userRef.collection("fcmTokens")),
     deleteCollectionDocs(providerRef.collection("services")),
     deleteCollectionDocs(providerRef.collection("openTimes")),
     deleteCollectionDocs(providerRef.collection("reviews")),
     deleteCollectionDocs(providerRef.collection("customerNotes")),
+    deleteCollectionDocs(providerRef.collection("verificationProofs")),
+  ]);
+
+  const [lostPetsSnap, adoptionsSnap, supportTicketsSnap] = await Promise.all([
+    db.collection("lostPets").where("reporterUid", "==", uid).get(),
+    db.collection("adoptions").where("posterUid", "==", uid).get(),
+    db.collection("supportTickets").where("reporterUid", "==", uid).get(),
+  ]);
+  await commitInChunks([
+    ...lostPetsSnap.docs.map((doc) => (batch: FirebaseFirestore.WriteBatch) => batch.delete(doc.ref)),
+    ...adoptionsSnap.docs.map((doc) => (batch: FirebaseFirestore.WriteBatch) => batch.delete(doc.ref)),
+    ...supportTicketsSnap.docs.map((doc) => (batch: FirebaseFirestore.WriteBatch) => batch.delete(doc.ref)),
   ]);
 
   const rootBatch = db.batch();
+  rootBatch.delete(providerRef.collection("private").doc("verification"));
   rootBatch.delete(providerRef);
   rootBatch.delete(userRef);
   await rootBatch.commit();
 
   // 4. Delete Firebase Auth record.
-  await getAuth().deleteUser(uid);
+  try {
+    await getAuth().deleteUser(uid);
+  } catch (err: unknown) {
+    const code = (err as { code?: string } | null)?.code;
+    if (code !== "auth/user-not-found") {
+      throw err;
+    }
+  }
 
   return { deleted: true };
 });

@@ -1,12 +1,22 @@
 package com.forpet.app.ui.explore
 
+import com.forpet.app.ui.components.*
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import androidx.activity.compose.BackHandler
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -23,9 +33,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -42,7 +54,12 @@ import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LocationOff
 import androidx.compose.material.icons.outlined.LocationOn
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Search
+import com.forpet.app.data.fixtures.HyderabadDirectory
+import com.forpet.app.data.model.DirectoryCategory
+import com.forpet.app.data.model.DirectoryPlace
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -88,6 +105,7 @@ import com.forpet.app.ui.ExploreUiState
 import com.forpet.app.ui.ForpetAppState
 import com.forpet.app.ui.ForpetViewModel
 import com.forpet.app.ui.components.ErrorRetryCard
+import com.forpet.app.ui.components.ForpetEmptyState
 import com.forpet.app.ui.components.ForpetLogo
 import com.forpet.app.ui.components.ForpetSecondaryButton
 import com.forpet.app.ui.components.ForpetTopBar
@@ -95,6 +113,8 @@ import com.forpet.app.ui.components.ProviderCard
 import com.forpet.app.ui.components.ShimmerProviderCard
 import com.forpet.app.ui.components.StreetBannerIllustration
 import com.forpet.app.ui.filterProviders
+import com.forpet.app.ui.theme.ForpetElevation
+import com.forpet.app.ui.theme.ForpetRadius
 import com.forpet.app.ui.theme.ForpetSpacing
 import com.forpet.app.ui.theme.LocalForpetColors
 
@@ -131,6 +151,9 @@ fun ExploreScreen(
 
     val semantic = LocalForpetColors.current
     var searchFocused by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    BackHandler(enabled = searchFocused) { focusManager.clearFocus() }
+    val pull = rememberPullToRefreshState()
     var sortMenuExpanded by remember { mutableStateOf(false) }
     var hasRequestedLocationThisSession by rememberSaveable { mutableStateOf(false) }
     var hasDeniedLocationInSession by rememberSaveable { mutableStateOf(false) }
@@ -238,11 +261,11 @@ fun ExploreScreen(
             ForpetTopBar(title = "Saved providers", onBack = onBack)
         }
 
-        // FIXED search bar, recents/suggestions, icon category tiles & sort menu
+        // Keep the text field mounted while the rest of the header collapses.
         Surface(
             color = MaterialTheme.colorScheme.background,
-            shadowElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth(),
+            shadowElevation = ForpetElevation.low,
+            modifier = Modifier.fillMaxWidth().animateContentSize(tween(220)),
         ) {
             Column(
                 modifier = Modifier
@@ -250,7 +273,7 @@ fun ExploreScreen(
                     .padding(top = ForpetSpacing.sm, bottom = ForpetSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(ForpetSpacing.sm),
             ) {
-                if (!savedOnly) {
+                if (!savedOnly && !searchFocused) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -290,17 +313,22 @@ fun ExploreScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.sm),
                 ) {
+                    if (searchFocused) {
+                        IconButton(onClick = { focusManager.clearFocus() }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Exit search")
+                        }
+                    }
                     SearchBarInput(
                         query = state.searchQuery,
                         onQueryChange = onSearchChange,
                         onFocusChanged = { searchFocused = it },
                         onSubmit = {
                             if (state.searchQuery.isNotBlank()) onSearchSubmit(state.searchQuery)
-                            searchFocused = false
+                            focusManager.clearFocus()
                         },
                         modifier = Modifier.weight(1f),
                     )
-                    if (!savedOnly) {
+                    if (!savedOnly && !searchFocused) {
                         Box {
                             Surface(
                                 shape = RoundedCornerShape(24.dp),
@@ -311,7 +339,7 @@ fun ExploreScreen(
                                 },
                                 border = BorderStroke(1.dp, semantic.border),
                                 modifier = Modifier
-                                    .height(48.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(24.dp))
                                     .clickable { sortMenuExpanded = true },
                             ) {
@@ -370,7 +398,7 @@ fun ExploreScreen(
                 }
 
                 // Recent searches & word suggestions when focused or typing
-                if (!savedOnly && (searchFocused || state.searchQuery.isNotBlank())) {
+                if (!savedOnly && searchFocused) {
                     val suggestions = QuickSuggestions.filter {
                         state.searchQuery.isBlank() || it.contains(state.searchQuery, ignoreCase = true)
                     }
@@ -411,7 +439,7 @@ fun ExploreScreen(
                                         onClick = {
                                             onSearchChange(term)
                                             onSearchSubmit(term)
-                                            searchFocused = false
+                                            focusManager.clearFocus()
                                         },
                                     )
                                 }
@@ -423,7 +451,7 @@ fun ExploreScreen(
                                             onClick = {
                                                 onSearchChange(term)
                                                 onSearchSubmit(term)
-                                                searchFocused = false
+                                                focusManager.clearFocus()
                                             },
                                         )
                                     }
@@ -433,8 +461,8 @@ fun ExploreScreen(
                     }
                 }
 
-                // Category icon tiles row (1-tap service pick)
-                Row(
+                // Give the keyboard and live results room on compact displays.
+                if (!searchFocused) Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
@@ -468,6 +496,18 @@ fun ExploreScreen(
 
         // Scrollable body
         PullToRefreshBox(
+            state = pull,
+            indicator = {
+                if (isRefreshing || pull.distanceFraction > 0f) {
+                    Surface(Modifier.align(Alignment.TopCenter).offset {
+                        IntOffset(0, if (isRefreshing) 0 else ((pull.distanceFraction.coerceAtMost(1f) - 1f) * 78.dp.toPx()).toInt())
+                    }, shape = androidx.compose.foundation.shape.CircleShape, shadowElevation = 3.dp) {
+                        Puppy(Modifier.size(78.dp), if (isRefreshing) PupPose.Jump else PupPose.Stretch) {
+                            pull.distanceFraction
+                        }
+                    }
+                }
+            },
             isRefreshing = isRefreshing,
             onRefresh = {
                 if (!savedOnly && state.selectedSort == ProviderSort.NEAREST && LocationHelper.hasLocationPermission(context)) {
@@ -485,7 +525,7 @@ fun ExploreScreen(
                             .padding(ForpetSpacing.lg),
                         verticalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
                     ) {
-                        if (!savedOnly) NearbyBanner(onOpenNearby = onOpenNearby)
+                        if (!savedOnly && !searchFocused) NearbyBanner(onOpenNearby = onOpenNearby)
                         if (showLocationFallbackBanner) {
                             LocationFallbackBanner(
                                 reason = state.locationFallbackReason,
@@ -493,7 +533,8 @@ fun ExploreScreen(
                                 onEnableLocation = ::enableLocationFromBanner,
                             )
                         }
-                        repeat(4) { ShimmerProviderCard() }
+                        PuppyLoader()
+                        repeat(2) { ShimmerProviderCard() }
                     }
                 }
 
@@ -505,7 +546,7 @@ fun ExploreScreen(
                             .padding(ForpetSpacing.lg),
                         verticalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
                     ) {
-                        if (!savedOnly) NearbyBanner(onOpenNearby = onOpenNearby)
+                        if (!savedOnly && !searchFocused) NearbyBanner(onOpenNearby = onOpenNearby)
                         if (showLocationFallbackBanner) {
                             LocationFallbackBanner(
                                 reason = state.locationFallbackReason,
@@ -539,9 +580,9 @@ fun ExploreScreen(
                             contentPadding = PaddingValues(ForpetSpacing.lg),
                             verticalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
                         ) {
-                            if (!savedOnly) {
-                                item {
-                                    NearbyBanner(onOpenNearby = onOpenNearby)
+                            if (!savedOnly && !searchFocused) {
+                                item(key = "welcome") {
+                                    WelcomeBanner(state.profile?.name, state.pets.firstOrNull()?.name, onOpenNearby)
                                 }
                             }
                             if (showLocationFallbackBanner) {
@@ -555,51 +596,93 @@ fun ExploreScreen(
                             }
 
                             if (filtered.isEmpty()) {
-                                item {
-                                    val hasActiveFilters = state.searchQuery.isNotBlank() || state.selectedServiceFilter != null
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = ForpetSpacing.xl),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
-                                    ) {
-                                        Text(
-                                            text = when {
-                                                savedOnly -> "No saved providers yet."
-                                                state.searchQuery.isNotBlank() ->
-                                                    "Our service is not available in \"${state.searchQuery.trim()}\" yet."
-                                                !hasActiveFilters -> "Our service is not available in your area yet."
-                                                else -> "Our service is not available for this filter yet."
-                                            },
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                val directoryFallback = if (savedOnly) {
+                                    emptyList()
+                                } else {
+                                    filterDirectoryFallback(
+                                        query = state.searchQuery,
+                                        serviceFilter = state.selectedServiceFilter,
+                                        userLocation = state.userLocation,
+                                    )
+                                }
+                                if (directoryFallback.isNotEmpty()) {
+                                    item(key = "directory-fallback-header") {
+                                        ForpetCard {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text(
+                                                    text = "Bookable providers are onboarding soon",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                                Text(
+                                                    text = "Showing ${directoryFallback.size} nearby Hyderabad clinics, stores & groomers (call or directions — not booked in-app).",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    ForpetPrimaryButton(
+                                                        text = "Open Map",
+                                                        icon = Icons.Outlined.Map,
+                                                        onClick = onOpenNearby,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                    ForpetSecondaryButton(
+                                                        text = "Refresh",
+                                                        onClick = onRefresh,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    items(directoryFallback.take(12), key = { "dir-${it.id}" }) { place ->
+                                        val km = state.userLocation?.let {
+                                            Formatters.haversineDistanceKm(it.lat, it.lng, place.lat, place.lng)
+                                        }
+                                        DirectoryFallbackCard(
+                                            place = place,
+                                            distanceLabel = Formatters.formatDistanceKm(km),
+                                            onCall = { phone -> safeExploreDial(context, phone) },
+                                            onDirections = { safeExploreMaps(context, it) },
                                         )
-                                        if (!savedOnly) {
-                                            Text(
-                                                text = "No providers are available there right now. Try another location or check back soon.",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                            )
+                                    }
+                                } else {
+                                    item {
+                                        val hasActiveFilters = state.searchQuery.isNotBlank() || state.selectedServiceFilter != null
+                                        val emptyTitle = when {
+                                            savedOnly -> "No saved providers yet"
+                                            state.searchQuery.isNotBlank() ->
+                                                "No providers in \"${state.searchQuery.trim()}\" yet"
+                                            !hasActiveFilters -> "No providers in your area yet"
+                                            else -> "No providers match this filter"
                                         }
-                                        if (!savedOnly && hasActiveFilters) {
-                                            ForpetSecondaryButton(
-                                                text = "Clear filters",
-                                                onClick = {
-                                                    onSearchChange("")
-                                                    onFilterChange(null)
-                                                },
-                                                modifier = Modifier.width(180.dp),
-                                            )
-                                        } else if (!savedOnly) {
-                                            ForpetSecondaryButton(
-                                                text = "Refresh",
-                                                onClick = onRefresh,
-                                                modifier = Modifier.width(180.dp),
-                                            )
+                                        val emptyMessage = if (savedOnly) {
+                                            "Tap the heart on a provider to save it here."
+                                        } else {
+                                            "Try another area or filter."
                                         }
+                                        ForpetEmptyState(
+                                            icon = if (savedOnly) Icons.Outlined.LocationOn else Icons.Outlined.Search,
+                                            title = emptyTitle,
+                                            showPuppy = savedOnly || searchFocused,
+                                            message = emptyMessage,
+                                            tintIndex = if (savedOnly) 4 else 1,
+                                            actionLabel = when {
+                                                savedOnly -> null
+                                                hasActiveFilters -> "Clear filters"
+                                                else -> "Refresh"
+                                            },
+                                            onAction = when {
+                                                savedOnly -> null
+                                                hasActiveFilters -> {
+                                                    {
+                                                        onSearchChange("")
+                                                        onFilterChange(null)
+                                                    }
+                                                }
+                                                else -> onRefresh
+                                            },
+                                        )
                                     }
                                 }
                             } else if (twoColumns) {
@@ -658,12 +741,12 @@ private fun CategoryTile(
         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
         border = if (selected) null else BorderStroke(1.dp, semantic.border),
         modifier = Modifier
-            .width(74.dp)
+            .widthIn(min = 74.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = ForpetSpacing.xs, vertical = ForpetSpacing.sm),
+            modifier = Modifier.padding(horizontal = ForpetSpacing.sm, vertical = ForpetSpacing.sm),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(ForpetSpacing.xs),
         ) {
@@ -681,7 +764,7 @@ private fun CategoryTile(
                     imageVector = icon,
                     contentDescription = label,
                     tint = if (selected) MaterialTheme.colorScheme.onPrimary else tintFg,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(18.dp).selectionPop(selected, tintIndex),
                 )
             }
             Text(
@@ -787,13 +870,44 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 @Composable
+private fun WelcomeBanner(owner: String?, pet: String?, onOpenNearby: () -> Unit) {
+    val semantic = LocalForpetColors.current
+    val first = owner?.trim()?.substringBefore(' ').orEmpty()
+    val greeting = when (java.time.LocalTime.now().hour) {
+        in 5..11 -> "Good morning"
+        in 12..16 -> "Good afternoon"
+        else -> "Good evening"
+    }
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(ForpetRadius.md)).background(semantic.mint)
+        .clickable(onClick = onOpenNearby)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Text(if (first.isBlank()) greeting else "$greeting, $first",
+                    style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(if (pet.isNullOrBlank()) "Find care for your pet" else "How’s $pet today?",
+                    style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.clip(RoundedCornerShape(14.dp))
+                    .heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("24/7 vets & stores nearby", color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f, fill = false))
+                    Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+            Puppy(Modifier.size(96.dp).align(Alignment.Bottom).offset(y = 10.dp))
+        }
+    }
+}
+
+@Composable
 private fun NearbyBanner(onOpenNearby: () -> Unit) {
     val semantic = LocalForpetColors.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(116.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .heightIn(min = 116.dp)
+            .clip(RoundedCornerShape(ForpetRadius.md))
             .background(semantic.mint)
             .clickable(onClick = onOpenNearby),
     ) {
@@ -810,12 +924,12 @@ private fun NearbyBanner(onOpenNearby: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(ForpetSpacing.xs),
         ) {
             Text(
-                text = "Nearby Vets & Pet Stores",
+                text = "Vets & stores nearby",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.primary,
             )
             Text(
-                text = "24/7 hospitals, pet stores & dog parks near you",
+                text = "24/7 clinics, stores, and dog parks",
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -841,10 +955,15 @@ private fun SearchBarInput(
     val semantic = LocalForpetColors.current
     Row(
         modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(24.dp))
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(ForpetRadius.lg))
             .background(semantic.input)
-            .padding(start = ForpetSpacing.lg, end = ForpetSpacing.xs),
+            .padding(
+                start = ForpetSpacing.lg,
+                end = ForpetSpacing.xs,
+                top = ForpetSpacing.xs,
+                bottom = ForpetSpacing.xs,
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.sm),
     ) {
@@ -888,5 +1007,116 @@ private fun SearchBarInput(
                 )
             }
         }
+    }
+}
+
+private fun filterDirectoryFallback(
+    query: String,
+    serviceFilter: ServiceType?,
+    userLocation: com.forpet.app.data.model.DeviceCoordinates?,
+): List<DirectoryPlace> {
+    val q = query.trim().lowercase()
+    return HyderabadDirectory.places
+        .filter { place ->
+            val matchesService = when (serviceFilter) {
+                null -> true
+                ServiceType.VET -> place.category == DirectoryCategory.VET_HOSPITAL ||
+                    place.category == DirectoryCategory.EMERGENCY_24_7
+                ServiceType.GROOMING, ServiceType.BOARDING, ServiceType.SITTING ->
+                    place.category == DirectoryCategory.GROOMING_BOARDING
+                ServiceType.TRAINING, ServiceType.WALKING ->
+                    place.category == DirectoryCategory.PARK_TRAINING
+            }
+            val matchesQuery = q.isEmpty() ||
+                place.name.lowercase().contains(q) ||
+                place.area.lowercase().contains(q) ||
+                place.address.lowercase().contains(q) ||
+                place.hoursNote.orEmpty().lowercase().contains(q)
+            matchesService && matchesQuery
+        }
+        .sortedWith(
+            compareBy<DirectoryPlace> { if (it.is24Hours) 0 else 1 }
+                .thenBy { place ->
+                    userLocation?.let { Formatters.haversineDistanceKm(it.lat, it.lng, place.lat, place.lng) }
+                        ?: Formatters.approxHyderabadDistanceKm(place.area)
+                },
+        )
+}
+
+@Composable
+private fun DirectoryFallbackCard(
+    place: DirectoryPlace,
+    distanceLabel: String?,
+    onCall: (String) -> Unit,
+    onDirections: (DirectoryPlace) -> Unit,
+) {
+    val semantic = LocalForpetColors.current
+    ForpetCard {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = place.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (place.is24Hours) {
+                    StatusPill("24/7", semantic.declinedFg, semantic.declinedBg)
+                } else {
+                    StatusPill(place.category.label, semantic.completedFg, semantic.completedBg)
+                }
+            }
+            Text(
+                text = listOfNotNull(place.area, distanceLabel).filter { it.isNotBlank() }.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Text(
+                text = place.hoursNote?.takeIf { it.isNotBlank() } ?: place.address,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!place.phone.isNullOrBlank()) {
+                    ForpetSecondaryButton(
+                        text = "Call",
+                        icon = Icons.Outlined.Phone,
+                        onClick = { onCall(place.phone) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                ForpetPrimaryButton(
+                    text = "Directions",
+                    icon = Icons.Outlined.LocationOn,
+                    onClick = { onDirections(place) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+private fun safeExploreDial(context: Context, phone: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(phone)}")))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No phone app available to dial $phone.", Toast.LENGTH_LONG).show()
+    }
+}
+
+private fun safeExploreMaps(context: Context, place: DirectoryPlace) {
+    val q = Uri.encode("${place.name}, ${place.area}, Hyderabad")
+    try {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$q")),
+        )
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No maps or browser app available.", Toast.LENGTH_LONG).show()
     }
 }

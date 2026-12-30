@@ -2,9 +2,13 @@ package com.forpet.app.ui.directory
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.widget.Toast
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -58,6 +62,7 @@ import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DirectionsCar
+import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.LocalHospital
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.MyLocation
@@ -112,21 +117,15 @@ import com.forpet.app.ui.components.ForpetCard
 import com.forpet.app.ui.components.ForpetPrimaryButton
 import com.forpet.app.ui.components.ForpetSecondaryButton
 import com.forpet.app.ui.components.StatusPill
+import com.forpet.app.ui.theme.ForpetElevation
+import com.forpet.app.ui.theme.ForpetRadius
 import com.forpet.app.ui.theme.LocalForpetColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import org.osmdroid.events.MapListener
-import org.osmdroid.events.ScrollEvent
-import org.osmdroid.events.ZoomEvent
-import org.osmdroid.tileprovider.cachemanager.CacheManager
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.CustomZoomButtonsController
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polyline
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.offline.OfflineRegion
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -149,7 +148,7 @@ private enum class QuickSearchChip(
 }
 
 private data class RouteInfo(
-    val points: List<GeoPoint>,
+    val points: List<LatLng>,
     val distanceKm: Double,
     val durationMinutes: Int,
     val isRoadRoute: Boolean,
@@ -169,7 +168,7 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
     var selectedPlace by remember { mutableStateOf<DirectoryPlace?>(null) }
 
     // Live GPS state
-    var userLocation by remember { mutableStateOf<GeoPoint?>(null) }
+    var userLocation by remember { mutableStateOf<LatLng?>(null) }
     var hasLocationPermission by remember { mutableStateOf(hasAnyLocationPermission(context)) }
     var isLocating by remember { mutableStateOf(false) }
     var recenterTrigger by remember { mutableStateOf(0) }
@@ -178,15 +177,18 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
     var routeInfo by remember { mutableStateOf<RouteInfo?>(null) }
     var routeLoading by remember { mutableStateOf(false) }
 
-    // Offline map state
+    // Vector map style + offline map state
+    var mapStyle by remember { mutableStateOf(OfflineMapManager.getSelectedStyle(context)) }
+    var showStylePicker by remember { mutableStateOf(false) }
+    var cameraCenter by remember { mutableStateOf<LatLng?>(null) }
+    var searchCenterOverride by remember { mutableStateOf<LatLng?>(null) }
     var showOfflineDialog by remember { mutableStateOf(false) }
     var downloadedPacks by remember { mutableStateOf(OfflineMapManager.getDownloadedPackIds(context)) }
-    var cacheSizeLabel by remember { mutableStateOf(OfflineMapManager.getCacheSizeLabel()) }
+    var cacheSizeLabel by remember { mutableStateOf(OfflineMapManager.getCacheSizeLabel(context)) }
     var activeDownloadPackId by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableStateOf(0 to 1) }
     var downloadStatusMessage by remember { mutableStateOf<String?>(null) }
-    var activeCacheManager by remember { mutableStateOf<CacheManager?>(null) }
-    var mapViewRef by remember { mutableStateOf<MapView?>(null) }
+    var activeOfflineRegion by remember { mutableStateOf<OfflineRegion?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
@@ -221,7 +223,7 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
             val isMoreAccurate = prev == null || candidate.accuracy <= prev.accuracy || prevIsStale
             if (isFresh && isMoreAccurate) {
                 bestFix = candidate
-                userLocation = GeoPoint(candidate.latitude, candidate.longitude)
+                userLocation = LatLng(candidate.latitude, candidate.longitude)
                 isLocating = false
             }
         }
@@ -238,16 +240,20 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
         registerLocationUpdates(lm, listener) { initial ->
             if (initial != null) {
                 bestFix = initial
-                userLocation = GeoPoint(initial.latitude, initial.longitude)
+                userLocation = LatLng(initial.latitude, initial.longitude)
                 isLocating = false
             }
         }
         onDispose { runCatching { lm.removeUpdates(listener) } }
     }
 
-    val referencePoint = userLocation ?: GeoPoint(17.4948, 78.3996)
+    val referencePoint = searchCenterOverride ?: userLocation ?: OfflineMapManager.HYDERABAD_CENTER
     val effectiveQuery = searchQuery.trim()
     val hasActiveSearch = effectiveQuery.isNotEmpty() || activeChip != null
+    val canSearchThisArea = hasActiveSearch &&
+        selectedPlace == null &&
+        cameraCenter != null &&
+        distanceKmBetween(cameraCenter!!, referencePoint) > 0.6
 
     // Debounced low-latency search: instant local matches (0ms) + live Photon OSM search biased to GPS.
     LaunchedEffect(effectiveQuery, activeChip, referencePoint.latitude, referencePoint.longitude) {
@@ -288,7 +294,7 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
             return@LaunchedEffect
         }
         routeLoading = true
-        routeInfo = fetchOsrmRoute(origin, GeoPoint(dest.lat, dest.lng))
+        routeInfo = fetchOsrmRoute(origin, LatLng(dest.lat, dest.lng))
         routeLoading = false
     }
 
@@ -306,17 +312,22 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        GoogleStyleMapView(
+        MapLibreDirectoryMap(
             places = mapPlaces,
             userLocation = userLocation,
             selectedPlace = selectedPlace,
-            routeInfo = routeInfo,
+            routePoints = routeInfo?.points.orEmpty(),
+            isRoadRoute = routeInfo?.isRoadRoute == true,
+            mapStyle = mapStyle,
             recenterTrigger = recenterTrigger,
             onSelectPlace = { place ->
                 keyboard?.hide()
+                showStylePicker = false
                 selectedPlace = place
             },
-            onMapReady = { mapViewRef = it },
+            onCameraMoved = { center, _ ->
+                cameraCenter = center
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
@@ -424,7 +435,7 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
                     }
                     IconButton(
                         onClick = {
-                            cacheSizeLabel = OfflineMapManager.getCacheSizeLabel()
+                            cacheSizeLabel = OfflineMapManager.getCacheSizeLabel(context)
                             downloadedPacks = OfflineMapManager.getDownloadedPackIds(context)
                             showOfflineDialog = true
                         },
@@ -433,7 +444,7 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
                             imageVector = if (downloadedPacks.isNotEmpty()) Icons.Outlined.CheckCircle
                             else Icons.Outlined.CloudDownload,
                             contentDescription = "Offline maps",
-                            tint = if (downloadedPacks.isNotEmpty()) Color(0xFF0F766E)
+                            tint = if (downloadedPacks.isNotEmpty()) semantic.success
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -489,6 +500,100 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
                                 color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                             )
+                        }
+                    }
+                }
+            }
+
+            // Google Maps-style floating "Search this area" pill + top-right Layers FAB
+            Box(modifier = Modifier.fillMaxWidth()) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = canSearchThisArea,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.Center),
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, semantic.border.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .shadow(6.dp, CircleShape)
+                            .clickable {
+                                searchCenterOverride = cameraCenter
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "Search this area",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.align(Alignment.TopEnd),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    SmallFloatingActionButton(
+                        onClick = { showStylePicker = !showStylePicker },
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .shadow(6.dp, CircleShape),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Layers,
+                            contentDescription = "Map style",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    AnimatedVisibility(visible = showStylePicker, enter = fadeIn(), exit = fadeOut()) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, semantic.border.copy(alpha = 0.7f)),
+                            modifier = Modifier.shadow(6.dp, RoundedCornerShape(16.dp)),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                MapStyleOption.entries.forEach { option ->
+                                    val isSelected = option == mapStyle
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                        modifier = Modifier.clickable {
+                                            mapStyle = option
+                                            OfflineMapManager.setSelectedStyle(context, option)
+                                            showStylePicker = false
+                                        },
+                                    ) {
+                                        Text(
+                                            text = option.label,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -656,7 +761,7 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
                                                 Icon(
                                                     imageVector = Icons.Outlined.LocationOn,
                                                     contentDescription = null,
-                                                    tint = if (index == 0) Color.White else MaterialTheme.colorScheme.primary,
+                                                    tint = if (index == 0) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
                                                     modifier = Modifier.size(18.dp),
                                                 )
                                             }
@@ -681,7 +786,7 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
                                                             fontSize = 10.sp,
                                                             fontWeight = FontWeight.Bold,
                                                         ),
-                                                        color = Color(0xFF0F766E),
+                                                        color = MaterialTheme.colorScheme.primary,
                                                     )
                                                 }
                                             }
@@ -696,7 +801,7 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
                                         Text(
                                             text = formatDistanceKm(km),
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = Color(0xFF1A73E8),
+                                            color = MaterialTheme.colorScheme.primary,
                                         )
                                     }
                                 }
@@ -709,7 +814,7 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
             // State 3: Selected shop/service card with exact address, route ETA & Google Maps handoff
             selectedPlace?.let { place ->
                 val isRoad = routeInfo?.isRoadRoute == true
-                val km = routeInfo?.distanceKm ?: distanceKmBetween(referencePoint, GeoPoint(place.lat, place.lng))
+                val km = routeInfo?.distanceKm ?: distanceKmBetween(referencePoint, LatLng(place.lat, place.lng))
                 val etaMin = routeInfo?.durationMinutes ?: estimateDriveMinutes(km)
                 val isNearest = searchResults.firstOrNull()?.first?.id == place.id
                 PlaceDetailCard(
@@ -738,50 +843,44 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
                 progress = downloadProgress,
                 statusMessage = downloadStatusMessage,
                 onDownloadPack = { pack ->
-                    val mv = mapViewRef ?: run {
-                        downloadStatusMessage = "Map is still loading. Try again in a moment."
-                        return@OfflineMapsDialog
-                    }
                     downloadStatusMessage = null
                     activeDownloadPackId = pack.id
                     downloadProgress = 0 to 1
-                    activeCacheManager = OfflineMapManager.startDownload(
-                        mapView = mv,
+                    activeOfflineRegion = OfflineMapManager.startDownload(
+                        context = context,
                         pack = pack,
+                        style = mapStyle,
                         onProgress = { completed, total -> downloadProgress = completed to total },
-                        onFinished = { success, errors ->
-                            activeCacheManager = null
+                        onFinished = { success, errorMessage ->
+                            activeOfflineRegion = null
                             activeDownloadPackId = null
                             if (success) {
-                                OfflineMapManager.markPackDownloaded(context, pack.id)
                                 downloadedPacks = OfflineMapManager.getDownloadedPackIds(context)
-                                downloadStatusMessage = if (errors > 0) {
-                                    "${pack.title} saved ($errors tiles skipped)."
-                                } else {
-                                    "${pack.title} is ready offline!"
-                                }
+                                downloadStatusMessage = "${pack.title} vector map is ready offline!"
                             } else {
-                                downloadStatusMessage = "Download failed ($errors errors). Check internet and retry."
+                                downloadStatusMessage = errorMessage?.takeIf { it.isNotBlank() }
+                                    ?: "Download failed. Check internet and retry."
                             }
-                            cacheSizeLabel = OfflineMapManager.getCacheSizeLabel()
+                            cacheSizeLabel = OfflineMapManager.getCacheSizeLabel(context)
                         },
                     )
                 },
                 onCancelDownload = {
-                    activeCacheManager?.cancelAllJobs()
-                    activeCacheManager = null
+                    activeOfflineRegion?.setDownloadState(OfflineRegion.STATE_INACTIVE)
+                    activeOfflineRegion = null
                     activeDownloadPackId = null
                     downloadStatusMessage = "Download cancelled."
-                    cacheSizeLabel = OfflineMapManager.getCacheSizeLabel()
+                    cacheSizeLabel = OfflineMapManager.getCacheSizeLabel(context)
                 },
                 onClearCache = {
-                    activeCacheManager?.cancelAllJobs()
-                    activeCacheManager = null
+                    activeOfflineRegion?.setDownloadState(OfflineRegion.STATE_INACTIVE)
+                    activeOfflineRegion = null
                     activeDownloadPackId = null
-                    OfflineMapManager.clearAllOfflineData(context)
-                    downloadedPacks = emptySet()
-                    cacheSizeLabel = OfflineMapManager.getCacheSizeLabel()
-                    downloadStatusMessage = "Offline map cache cleared."
+                    OfflineMapManager.clearAllOfflineData(context) {
+                        downloadedPacks = emptySet()
+                        cacheSizeLabel = OfflineMapManager.getCacheSizeLabel(context)
+                        downloadStatusMessage = "Offline vector cache cleared."
+                    }
                 },
                 onDismiss = { showOfflineDialog = false },
             )
@@ -856,7 +955,7 @@ private fun OfflineMapsDialog(
                                 Text(
                                     text = if (isDone) "Ready" else pack.approxSizeLabel,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = if (isDone) Color(0xFF0F766E) else MaterialTheme.colorScheme.secondary,
+                                    color = if (isDone) semantic.success else MaterialTheme.colorScheme.secondary,
                                 )
                             }
                             Text(
@@ -928,196 +1027,6 @@ private fun OfflineMapsDialog(
 }
 
 @Composable
-private fun GoogleStyleMapView(
-    places: List<DirectoryPlace>,
-    userLocation: GeoPoint?,
-    selectedPlace: DirectoryPlace?,
-    routeInfo: RouteInfo?,
-    recenterTrigger: Int,
-    onSelectPlace: (DirectoryPlace) -> Unit,
-    onMapReady: (MapView) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val mapView = remember {
-        MapView(context).apply {
-            setTileSource(OfflineMapManager.forpetTileSource)
-            setMultiTouchControls(true)
-            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            controller.setZoom(14.0)
-            controller.setCenter(GeoPoint(17.4948, 78.3996))
-        }
-    }
-
-    LaunchedEffect(mapView) { onMapReady(mapView) }
-
-    val pinCache = remember { mutableMapOf<String, Bitmap>() }
-    var currentZoom by remember { mutableDoubleStateOf(14.0) }
-
-    DisposableEffect(mapView) {
-        val listener = object : MapListener {
-            override fun onScroll(event: ScrollEvent?): Boolean = false
-            override fun onZoom(event: ZoomEvent?): Boolean {
-                val z = event?.zoomLevel ?: mapView.zoomLevelDouble
-                if (abs(z - currentZoom) >= 0.4) currentZoom = z
-                return false
-            }
-        }
-        mapView.addMapListener(listener)
-        onDispose { mapView.removeMapListener(listener) }
-    }
-
-    DisposableEffect(lifecycleOwner, mapView) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            mapView.onDetach()
-        }
-    }
-
-    // Smart camera framing: selected destination+route, or all search results, or user's GPS.
-    LaunchedEffect(selectedPlace?.id, places.size, userLocation, recenterTrigger) {
-        val origin = userLocation
-        val dest = selectedPlace?.let { GeoPoint(it.lat, it.lng) }
-        when {
-            origin != null && dest != null -> {
-                val box = BoundingBox.fromGeoPoints(listOf(origin, dest))
-                runCatching { mapView.zoomToBoundingBox(box, true, 240) }
-                    .onFailure { mapView.controller.animateTo(dest, 15.0, 400L) }
-            }
-            dest != null -> mapView.controller.animateTo(dest, 15.8, 400L)
-            places.size >= 2 -> {
-                val pts = places.map { GeoPoint(it.lat, it.lng) } + listOfNotNull(origin)
-                runCatching { mapView.zoomToBoundingBox(BoundingBox.fromGeoPoints(pts), true, 180) }
-            }
-            origin != null -> mapView.controller.animateTo(origin, 15.0, 400L)
-        }
-    }
-
-    AndroidView(
-        factory = { mapView },
-        update = { mv ->
-            mv.overlays.clear()
-
-            routeInfo?.takeIf { it.isRoadRoute && it.points.size >= 2 }?.let { info ->
-                mv.overlays.add(
-                    Polyline(mv).apply {
-                        setPoints(info.points)
-                        outlinePaint.color = android.graphics.Color.WHITE
-                        outlinePaint.strokeWidth = 18f
-                        outlinePaint.strokeCap = Paint.Cap.ROUND
-                        outlinePaint.strokeJoin = Paint.Join.ROUND
-                    },
-                )
-                mv.overlays.add(
-                    Polyline(mv).apply {
-                        setPoints(info.points)
-                        outlinePaint.color = 0xFF1A73E8.toInt()
-                        outlinePaint.strokeWidth = 11f
-                        outlinePaint.strokeCap = Paint.Cap.ROUND
-                        outlinePaint.strokeJoin = Paint.Join.ROUND
-                    },
-                )
-            }
-
-            val zoomBucket = (currentZoom * 2.0).roundToInt() / 2.0
-            val shouldCluster = selectedPlace == null && zoomBucket < 14.5 && places.size > 3
-            val density = context.resources.displayMetrics.density
-            val clusterDegThreshold = when {
-                zoomBucket <= 11.0 -> 0.055
-                zoomBucket <= 12.0 -> 0.032
-                zoomBucket <= 13.0 -> 0.018
-                else -> 0.010
-            }
-
-            fun addPlaceMarker(place: DirectoryPlace) {
-                val isSelected = place.id == selectedPlace?.id
-                val (pinHex, glyph) = when (place.category) {
-                    DirectoryCategory.EMERGENCY_24_7 -> 0xFFD32F2F.toInt() to "+"
-                    DirectoryCategory.VET_HOSPITAL -> 0xFF005A5B.toInt() to "V"
-                    DirectoryCategory.PET_STORE -> 0xFF6A4C93.toInt() to "S"
-                    DirectoryCategory.GROOMING_BOARDING -> 0xFF9E622A.toInt() to "G"
-                    DirectoryCategory.PARK_TRAINING -> 0xFF2E7D32.toInt() to "P"
-                }
-                val bmp = pinCache.getOrPut("${pinHex}_${glyph}_$isSelected") {
-                    createTeardropPinBitmap(context, pinHex, glyph, isSelected)
-                }
-                mv.overlays.add(
-                    Marker(mv).apply {
-                        position = GeoPoint(place.lat, place.lng)
-                        title = place.name
-                        snippet = place.area
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
-                        icon = BitmapDrawable(context.resources, bmp)
-                        setOnMarkerClickListener { _, _ ->
-                            onSelectPlace(place)
-                            true
-                        }
-                    },
-                )
-            }
-
-            if (shouldCluster) {
-                val groups = mutableListOf<MutableList<DirectoryPlace>>()
-                places.forEach { place ->
-                    val existing = groups.firstOrNull { g ->
-                        abs(place.lat - g.map { it.lat }.average()) <= clusterDegThreshold &&
-                            abs(place.lng - g.map { it.lng }.average()) <= clusterDegThreshold
-                    }
-                    if (existing != null) existing.add(place) else groups.add(mutableListOf(place))
-                }
-                groups.forEach { group ->
-                    if (group.size == 1) {
-                        addPlaceMarker(group.first())
-                    } else {
-                        val center = GeoPoint(group.map { it.lat }.average(), group.map { it.lng }.average())
-                        val count = group.size
-                        val bmp = pinCache.getOrPut("CLUSTER_$count") { createClusterBadgeBitmap(density, count) }
-                        mv.overlays.add(
-                            Marker(mv).apply {
-                                position = center
-                                title = "$count places"
-                                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                                icon = BitmapDrawable(context.resources, bmp)
-                                setOnMarkerClickListener { _, _ ->
-                                    mv.controller.animateTo(center, (mv.zoomLevelDouble + 2.0).coerceAtMost(16.0), 400L)
-                                    true
-                                }
-                            },
-                        )
-                    }
-                }
-            } else {
-                places.forEach { addPlaceMarker(it) }
-            }
-
-            userLocation?.let { loc ->
-                val youBmp = pinCache.getOrPut("YOU_HERE") { createBlueUserDotBitmap(context) }
-                mv.overlays.add(
-                    Marker(mv).apply {
-                        position = loc
-                        title = "You are here"
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        icon = BitmapDrawable(context.resources, youBmp)
-                    },
-                )
-            }
-
-            mv.invalidate()
-        },
-        modifier = modifier,
-    )
-}
-
-@Composable
 private fun PlaceDetailCard(
     place: DirectoryPlace,
     isBestOption: Boolean,
@@ -1139,7 +1048,7 @@ private fun PlaceDetailCard(
         else -> "$prefix$durationMinutes min · $prefix$distLabel direct"
     }
 
-    ForpetCard(modifier = Modifier.shadow(10.dp, RoundedCornerShape(20.dp))) {
+    ForpetCard(modifier = Modifier.shadow(ForpetElevation.high, RoundedCornerShape(ForpetRadius.md))) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1147,23 +1056,28 @@ private fun PlaceDetailCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (isBestOption) {
-                    Surface(shape = RoundedCornerShape(12.dp), color = Color(0xFF0F766E)) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primary) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Icon(Icons.Outlined.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                            Icon(
+                                Icons.Outlined.AutoAwesome,
+                                null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(12.dp),
+                            )
                             Text(
                                 text = "NEAREST",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onPrimary,
                             )
                         }
                     }
                 }
                 if (place.is24Hours) {
-                    StatusPill(text = "Listed 24/7 · call to confirm", fg = Color(0xFFD32F2F), bg = Color(0xFFFDECEA))
+                    StatusPill(text = "Listed 24/7 · call to confirm", fg = semantic.error, bg = semantic.errorContainer)
                 } else {
                     StatusPill(text = place.category.label, fg = MaterialTheme.colorScheme.primary, bg = semantic.soft)
                 }
@@ -1171,7 +1085,7 @@ private fun PlaceDetailCard(
                 Text(
                     text = suffix,
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = Color(0xFF1A73E8),
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
 
@@ -1241,7 +1155,7 @@ private fun PlaceDetailCard(
 private fun matchLocalPlaces(
     query: String,
     chip: QuickSearchChip?,
-    origin: GeoPoint,
+    origin: LatLng,
 ): List<Pair<DirectoryPlace, Double>> {
     val q = query.lowercase(Locale.ROOT)
     return HyderabadDirectory.places
@@ -1260,13 +1174,13 @@ private fun matchLocalPlaces(
                     p.category.label.lowercase(Locale.ROOT).contains(q)
             }
         }
-        .map { it to distanceKmBetween(origin, GeoPoint(it.lat, it.lng)) }
+        .map { it to distanceKmBetween(origin, LatLng(it.lat, it.lng)) }
         .sortedBy { it.second }
 }
 
 private suspend fun fetchPhotonPlaces(
     query: String,
-    origin: GeoPoint,
+    origin: LatLng,
     fallbackCategory: DirectoryCategory?,
 ): List<Pair<DirectoryPlace, Double>> = withContext(Dispatchers.IO) {
     runCatching {
@@ -1306,6 +1220,18 @@ private suspend fun fetchPhotonPlaces(
                     osmVal.contains("park") || osmVal.contains("garden") -> DirectoryCategory.PARK_TRAINING
                     else -> DirectoryCategory.GROOMING_BOARDING
                 }
+                val nameLower = name.lowercase(Locale.ROOT)
+                // Filter out obvious non-pet false positives from OSM substring matching (e.g. "Pettol Pump").
+                val isNoise = nameLower.contains("petrol") ||
+                    nameLower.contains("pettol") ||
+                    nameLower.contains("pump") ||
+                    nameLower.contains("diesel") ||
+                    nameLower.contains("fuel") ||
+                    nameLower.contains("petty") ||
+                    nameLower.contains("petals") ||
+                    nameLower.contains("petroleum")
+                if (isNoise) continue
+
                 val place = DirectoryPlace(
                     id = "osm-${props.optLong("osm_id", i.toLong())}-$name",
                     name = name,
@@ -1316,7 +1242,7 @@ private suspend fun fetchPhotonPlaces(
                     lat = lat,
                     lng = lng,
                 )
-                val km = distanceKmBetween(origin, GeoPoint(lat, lng))
+                val km = distanceKmBetween(origin, LatLng(lat, lng))
                 // Keep live results reasonably local (within 40 km of user).
                 if (km <= 40.0) add(place to km)
             }
@@ -1327,14 +1253,14 @@ private suspend fun fetchPhotonPlaces(
 private fun mergeAndRankPlaces(
     local: List<Pair<DirectoryPlace, Double>>,
     live: List<Pair<DirectoryPlace, Double>>,
-    origin: GeoPoint,
+    origin: LatLng,
 ): List<Pair<DirectoryPlace, Double>> {
     val combined = mutableListOf<Pair<DirectoryPlace, Double>>()
     val seenNames = mutableSetOf<String>()
     (local + live).forEach { (place, _) ->
         val norm = place.name.trim().lowercase(Locale.ROOT)
         if (seenNames.add(norm)) {
-            combined.add(place to distanceKmBetween(origin, GeoPoint(place.lat, place.lng)))
+            combined.add(place to distanceKmBetween(origin, LatLng(place.lat, place.lng)))
         }
     }
     return combined.sortedBy { it.second }.take(20)
@@ -1468,7 +1394,7 @@ private fun registerLocationUpdates(
     }
 }
 
-private fun distanceKmBetween(a: GeoPoint, b: GeoPoint): Double {
+private fun distanceKmBetween(a: LatLng, b: LatLng): Double {
     val results = FloatArray(1)
     Location.distanceBetween(a.latitude, a.longitude, b.latitude, b.longitude, results)
     return results[0] / 1000.0
@@ -1480,7 +1406,7 @@ private fun formatDistanceKm(km: Double): String =
     if (km < 1.0) "${(km * 1000).roundToInt()} m"
     else String.format(Locale.US, "%.1f km", km)
 
-private suspend fun fetchOsrmRoute(origin: GeoPoint, dest: GeoPoint): RouteInfo? =
+private suspend fun fetchOsrmRoute(origin: LatLng, dest: LatLng): RouteInfo? =
     withContext(Dispatchers.IO) {
         val coords = "${origin.longitude},${origin.latitude};${dest.longitude},${dest.latitude}"
         val endpoints = listOf(
@@ -1506,7 +1432,7 @@ private suspend fun fetchOsrmRoute(origin: GeoPoint, dest: GeoPoint): RouteInfo?
                 val pts = buildList {
                     for (i in 0 until coordsArr.length()) {
                         val pair = coordsArr.getJSONArray(i)
-                        add(GeoPoint(pair.getDouble(1), pair.getDouble(0)))
+                        add(LatLng(pair.getDouble(1), pair.getDouble(0)))
                     }
                 }
                 if (pts.size < 2) return@runCatching null
@@ -1526,31 +1452,61 @@ private suspend fun fetchOsrmRoute(origin: GeoPoint, dest: GeoPoint): RouteInfo?
         null
     }
 
+private fun copyAddressFallback(context: Context, place: DirectoryPlace, reason: String) {
+    val label = buildString {
+        append(place.name)
+        if (place.area.isNotBlank()) {
+            append(", ")
+            append(place.area)
+        }
+        append(" (${place.lat}, ${place.lng})")
+    }
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    clipboard?.setPrimaryClip(ClipData.newPlainText("Address", label))
+    Toast.makeText(context, "$reason. Address copied.", Toast.LENGTH_LONG).show()
+}
+
 private fun openPhoneOrMapsSearch(context: Context, place: DirectoryPlace) {
     if (!place.phone.isNullOrBlank()) {
-        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(place.phone)}")))
+        try {
+            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(place.phone)}")))
+        } catch (_: ActivityNotFoundException) {
+            copyAddressFallback(context, place, "No phone app available")
+        }
     } else {
         val q = Uri.encode("${place.name}, ${place.area}")
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$q")))
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$q")))
+        } catch (_: ActivityNotFoundException) {
+            copyAddressFallback(context, place, "No maps or browser app available")
+        }
     }
 }
 
-private fun openTurnByTurnNavigation(context: Context, origin: GeoPoint?, place: DirectoryPlace) {
+private fun openTurnByTurnNavigation(context: Context, origin: LatLng?, place: DirectoryPlace) {
     val navUri = Uri.parse("google.navigation:q=${place.lat},${place.lng}&mode=d")
     val navIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
         setPackage("com.google.android.apps.maps")
         addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
     }
     if (navIntent.resolveActivity(context.packageManager) != null) {
-        context.startActivity(navIntent)
-    } else {
-        val destParam = "${place.lat},${place.lng}"
-        val originParam = origin?.let { "&origin=${it.latitude},${it.longitude}" }.orEmpty()
+        try {
+            context.startActivity(navIntent)
+            return
+        } catch (_: ActivityNotFoundException) {
+            // Fall through to browser maps intent
+        }
+    }
+    val destParam = "${place.lat},${place.lng}"
+    val originParam = origin?.let { "&origin=${it.latitude},${it.longitude}" }.orEmpty()
+    try {
         context.startActivity(
             Intent(
                 Intent.ACTION_VIEW,
                 Uri.parse("https://www.google.com/maps/dir/?api=1$originParam&destination=$destParam&travelmode=driving"),
             ),
         )
+    } catch (_: ActivityNotFoundException) {
+        copyAddressFallback(context, place, "No maps or browser app available")
     }
 }

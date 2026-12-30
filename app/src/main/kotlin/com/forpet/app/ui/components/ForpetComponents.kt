@@ -1,5 +1,9 @@
 package com.forpet.app.ui.components
 
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -25,13 +29,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudOff
@@ -45,7 +55,9 @@ import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Pets
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.foundation.text.KeyboardActions
@@ -66,6 +78,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -99,13 +112,20 @@ import com.forpet.app.data.model.Pet
 import com.forpet.app.data.model.ProviderSummary
 import com.forpet.app.data.model.ServiceItem
 import com.forpet.app.data.model.ServiceType
+import com.forpet.app.ui.theme.ForpetColors
+import com.forpet.app.ui.theme.ForpetElevation
+import com.forpet.app.ui.theme.ForpetRadius
 import com.forpet.app.ui.theme.ForpetSpacing
 import com.forpet.app.ui.theme.LocalForpetColors
 
-enum class ForpetTab(val label: String, val icon: ImageVector) {
-    EXPLORE("Explore", Icons.Outlined.Explore),
-    BOOKINGS("Bookings", Icons.Outlined.CalendarMonth),
-    ACCOUNT("Account", Icons.Outlined.Person),
+enum class ForpetTab(
+    val label: String,
+    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+) {
+    EXPLORE("Explore", Icons.Outlined.Explore, Icons.Filled.Explore),
+    BOOKINGS("Bookings", Icons.Outlined.CalendarMonth, Icons.Filled.CalendarMonth),
+    ACCOUNT("Account", Icons.Outlined.Person, Icons.Filled.Person),
 }
 
 @Composable
@@ -136,15 +156,15 @@ fun ForpetTopBar(
                 text = title,
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
                 color = MaterialTheme.colorScheme.onBackground,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f),
+                textAlign = TextAlign.Start,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = ForpetSpacing.xs, end = ForpetSpacing.md),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             if (action != null) {
                 Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) { action() }
-            } else {
-                Spacer(modifier = Modifier.size(48.dp))
             }
         } else {
             Text(
@@ -167,10 +187,11 @@ fun ForpetBottomBar(
     onSelect: (ForpetTab) -> Unit,
 ) {
     val semantic = LocalForpetColors.current
+    val feedback = LocalHapticFeedback.current
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-        shadowElevation = 8.dp,
+        tonalElevation = ForpetElevation.low,
+        shadowElevation = ForpetElevation.high,
     ) {
         Column {
             HorizontalDivider(color = semantic.border, thickness = 1.dp)
@@ -178,7 +199,8 @@ fun ForpetBottomBar(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(top = ForpetSpacing.sm, bottom = ForpetSpacing.sm),
+                    .padding(top = ForpetSpacing.sm, bottom = ForpetSpacing.sm)
+                    .tabIndicator(selectedTab.ordinal, ForpetTab.entries.size),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
                 ForpetTab.entries.forEach { tab ->
@@ -187,7 +209,11 @@ fun ForpetBottomBar(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSelect(tab) }
+                            .semantics { this.selected = selected }
+                            .clickable {
+                                if (!selected) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(tab)
+                            }
                             .padding(vertical = ForpetSpacing.xs),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -195,19 +221,15 @@ fun ForpetBottomBar(
                             modifier = Modifier
                                 .width(64.dp)
                                 .height(32.dp)
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(
-                                    if (selected) MaterialTheme.colorScheme.primaryContainer
-                                    else Color.Transparent,
-                                ),
+                                .clip(RoundedCornerShape(22.dp)),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
+                                imageVector = if (selected) tab.selectedIcon else tab.icon,
+                                contentDescription = null,
                                 tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(22.dp).selectionPop(selected, 1),
                             )
                             if (tab == ForpetTab.BOOKINGS && pendingRequestsCount > 0) {
                                 Box(
@@ -226,7 +248,7 @@ fun ForpetBottomBar(
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
                                         ),
-                                        color = Color.White,
+                                        color = semantic.onWarning,
                                         maxLines = 1,
                                     )
                                 }
@@ -240,6 +262,8 @@ fun ForpetBottomBar(
                             ),
                             color = if (selected) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -317,21 +341,35 @@ fun ForpetCoverPhoto(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     height: Dp = 180.dp,
-    cornerRadius: Dp = 18.dp,
+    cornerRadius: Dp = ForpetRadius.md,
 ) {
+    if (photoDataUrl.isBlank()) return
+    val semantic = LocalForpetColors.current
     val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = photoDataUrl) {
-        value = if (photoDataUrl.isNotBlank()) ImageHelper.decodeDataUrl(photoDataUrl) else null
+        value = ImageHelper.decodeDataUrl(photoDataUrl)
     }
-    val decoded = bitmap ?: return
-    Image(
-        bitmap = decoded,
-        contentDescription = contentDescription,
-        contentScale = ContentScale.Crop,
-        modifier = modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(RoundedCornerShape(cornerRadius)),
-    )
+    val shape = RoundedCornerShape(cornerRadius)
+    val decoded = bitmap
+    if (decoded != null) {
+        Image(
+            bitmap = decoded,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+                .fillMaxWidth()
+                .height(height)
+                .clip(shape),
+        )
+    } else {
+        // Reserve layout space while the base64 JPEG decodes to prevent layout jumps.
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(height)
+                .clip(shape)
+                .background(semantic.input),
+        )
+    }
 }
 
 @Composable
@@ -350,7 +388,7 @@ fun CategoryPill(
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
             .background(bg)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = ForpetSpacing.xs),
     )
 }
 
@@ -360,29 +398,43 @@ fun StatusPill(
     fg: Color,
     bg: Color,
     modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
 ) {
-    Text(
-        text = text,
-        color = fg,
-        style = MaterialTheme.typography.labelSmall,
-        maxLines = 1,
+    Row(
         modifier = modifier
             .clip(RoundedCornerShape(20.dp))
             .background(bg)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    )
+            .padding(horizontal = 10.dp, vertical = ForpetSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.xs),
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(12.dp),
+            )
+        }
+        Text(
+            text = text,
+            color = fg,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable
 fun BookingStatusPill(status: BookingStatus, modifier: Modifier = Modifier) {
     val s = LocalForpetColors.current
-    val (fg, bg) = when (status) {
-        BookingStatus.WAITING -> s.waitingFg to s.waitingBg
-        BookingStatus.CONFIRMED -> s.confirmedFg to s.confirmedBg
-        BookingStatus.COMPLETED -> s.completedFg to s.completedBg
-        BookingStatus.DECLINED, BookingStatus.CANCELLED -> s.declinedFg to s.declinedBg
+    val (fg, bg, icon) = when (status) {
+        BookingStatus.WAITING -> Triple(s.warning, s.warningContainer, Icons.Outlined.Schedule)
+        BookingStatus.CONFIRMED -> Triple(s.success, s.successContainer, Icons.Outlined.CheckCircle)
+        BookingStatus.COMPLETED -> Triple(s.completedFg, s.completedBg, Icons.Outlined.TaskAlt)
+        BookingStatus.DECLINED, BookingStatus.CANCELLED -> Triple(s.error, s.errorContainer, Icons.Outlined.Cancel)
     }
-    StatusPill(text = status.label, fg = fg, bg = bg, modifier = modifier)
+    StatusPill(text = status.label, fg = fg, bg = bg, icon = icon, modifier = modifier)
 }
 
 @Composable
@@ -400,7 +452,7 @@ fun ForpetCard(
     content: @Composable () -> Unit,
 ) {
     val semantic = LocalForpetColors.current
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(ForpetRadius.md)
     val bgColor = if (selected) semantic.soft else MaterialTheme.colorScheme.surface
     val borderColor = if (selected) MaterialTheme.colorScheme.primary else semantic.border
     val borderWidth = if (selected) 1.5.dp else 1.dp
@@ -413,7 +465,7 @@ fun ForpetCard(
         shape = shape,
         color = bgColor,
         border = BorderStroke(borderWidth, borderColor),
-        shadowElevation = 0.dp,
+        shadowElevation = ForpetElevation.none,
     ) {
         Box(modifier = Modifier.padding(contentPadding)) {
             content()
@@ -434,7 +486,7 @@ fun ProviderCard(
     val formattedDistance = Formatters.formatDistanceKm(distanceKm)
     ForpetCard(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.pressMotion(),
         contentPadding = PaddingValues(ForpetSpacing.lg),
     ) {
         Column {
@@ -444,6 +496,7 @@ fun ProviderCard(
             ) {
                 ForpetPhotoAvatar(
                     photoDataUrl = provider.photoDataUrl,
+                    modifier = Modifier.providerImage(provider.id),
                     fallbackIcon = provider.serviceType.icon,
                     tintIndex = provider.serviceType.tintIndex,
                     contentDescription = provider.businessName,
@@ -495,7 +548,7 @@ fun ProviderCard(
                                 Icon(
                                     imageVector = Icons.Outlined.Star,
                                     contentDescription = null,
-                                    tint = Color(0xFFD97736),
+                                    tint = ForpetColors.AccentAmber,
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Text(
@@ -513,12 +566,13 @@ fun ProviderCard(
                         onClick = onToggleSaved,
                         modifier = Modifier.minimumInteractiveComponentSize(),
                     ) {
-                        Icon(
-                            imageVector = if (isSaved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = if (isSaved) "Remove from saved" else "Save provider",
-                            tint = if (isSaved) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        SavedMotion(isSaved) {
+                            Icon(
+                                imageVector = if (isSaved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = if (isSaved) "Remove from saved" else "Save provider",
+                                tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 } else {
                     Icon(
@@ -580,7 +634,7 @@ fun ServiceOptionCard(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
         ) {
             Box(
                 modifier = Modifier
@@ -628,7 +682,7 @@ fun SegmentedPillToggle(
             .fillMaxWidth()
             .clip(RoundedCornerShape(30.dp))
             .background(semantic.input)
-            .padding(4.dp),
+            .padding(ForpetSpacing.xs),
     ) {
         items.forEachIndexed { index, label ->
             val active = index == selectedIndex
@@ -673,7 +727,7 @@ fun FilterChipsRow(
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.sm),
     ) {
         Spacer(modifier = Modifier.width(8.dp))
         items.forEachIndexed { index, label ->
@@ -690,7 +744,7 @@ fun FilterChipsRow(
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = ForpetSpacing.lg, vertical = ForpetSpacing.sm),
                 ) {
                     Text(
                         text = label,
@@ -791,16 +845,18 @@ fun ForpetPrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    loading: Boolean = false,
+    loadingText: String? = null,
     icon: ImageVector? = null,
 ) {
     val semantic = LocalForpetColors.current
     Button(
         onClick = onClick,
-        enabled = enabled,
+        enabled = enabled && !loading,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 50.dp),
-        shape = RoundedCornerShape(30.dp),
+        shape = RoundedCornerShape(ForpetRadius.pill),
         colors = ButtonDefaults.buttonColors(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -808,11 +864,21 @@ fun ForpetPrimaryButton(
             disabledContentColor = MaterialTheme.colorScheme.secondary,
         ),
     ) {
-        if (icon != null) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(8.dp))
+        if (loading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(18.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+            Spacer(modifier = Modifier.width(ForpetSpacing.sm))
+            Text(text = loadingText ?: text, style = MaterialTheme.typography.labelLarge)
+        } else {
+            if (icon != null) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(ForpetSpacing.sm))
+            }
+            Text(text = text, style = MaterialTheme.typography.labelLarge)
         }
-        Text(text = text, style = MaterialTheme.typography.labelLarge)
     }
 }
 
@@ -830,7 +896,7 @@ fun ForpetSecondaryButton(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp),
-        shape = RoundedCornerShape(30.dp),
+        shape = RoundedCornerShape(ForpetRadius.pill),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = MaterialTheme.colorScheme.primary,
@@ -859,7 +925,7 @@ fun ForpetDangerButton(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp),
-        shape = RoundedCornerShape(30.dp),
+        shape = RoundedCornerShape(ForpetRadius.pill),
         colors = ButtonDefaults.textButtonColors(contentColor = danger),
     ) {
         if (icon != null) {
@@ -867,6 +933,65 @@ fun ForpetDangerButton(
             Spacer(modifier = Modifier.width(8.dp))
         }
         Text(text = text, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+fun ForpetEmptyState(
+    icon: ImageVector,
+    title: String,
+    message: String? = null,
+    tintIndex: Int = 1,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    showPuppy: Boolean = true,
+    useCat: Boolean = false,
+    showPetDuo: Boolean = false,
+) {
+    val semantic = LocalForpetColors.current
+    val (bg, fg) = semantic.categoryTints[tintIndex.mod(semantic.categoryTints.size)]
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = ForpetSpacing.xl, horizontal = ForpetSpacing.md),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(ForpetSpacing.sm),
+    ) {
+        val showMascot = showPuppy || useCat || showPetDuo
+        Box(contentAlignment = Alignment.BottomEnd) {
+            when {
+                showPetDuo -> PetDuo()
+                useCat -> Kitty(Modifier.size(94.dp), CatPose.Curious)
+                showPuppy -> Puppy(Modifier.size(94.dp), PupPose.Curious)
+            }
+            Box(Modifier.size(if (showMascot) 32.dp else 52.dp).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = fg, modifier = Modifier.size(if (showMascot) 18.dp else 26.dp))
+            }
+        }
+        Spacer(modifier = Modifier.height(ForpetSpacing.xs))
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        if (!message.isNullOrBlank()) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+        if (actionLabel != null && onAction != null) {
+            Spacer(modifier = Modifier.height(ForpetSpacing.xs))
+            ForpetSecondaryButton(
+                text = actionLabel,
+                onClick = onAction,
+                modifier = Modifier.widthIn(min = 160.dp, max = 220.dp),
+            )
+        }
     }
 }
 
@@ -880,11 +1005,11 @@ fun NoticeBanner(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(ForpetRadius.sm))
             .background(semantic.soft)
-            .padding(13.dp),
+            .padding(ForpetSpacing.md),
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
     ) {
         Icon(
             imageVector = icon,
@@ -937,11 +1062,11 @@ fun ErrorRetryCard(
     ForpetCard(modifier = modifier) {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.CloudOff,
@@ -978,9 +1103,9 @@ fun SyncErrorBanner(
         border = BorderStroke(1.dp, semantic.danger.copy(alpha = 0.35f)),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = ForpetSpacing.md, vertical = ForpetSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.sm),
         ) {
             Icon(
                 imageVector = Icons.Outlined.CloudOff,
@@ -1232,7 +1357,7 @@ fun ForpetTextField(
                 }
             }
         },
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(ForpetRadius.sm),
         colors = OutlinedTextFieldDefaults.colors(
             unfocusedContainerColor = semantic.input,
             focusedContainerColor = semantic.input,

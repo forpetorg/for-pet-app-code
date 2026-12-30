@@ -1,5 +1,9 @@
 package com.forpet.app.ui.account
 
+import com.forpet.app.ui.components.*
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -31,7 +35,15 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.runtime.LaunchedEffect
+import com.forpet.app.core.cache.OfflinePetCache
+import com.forpet.app.core.review.PlayReviewPromptHelper
+import java.time.LocalDate
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -60,7 +72,10 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.forpet.app.core.format.Formatters
 import com.forpet.app.core.media.ImageHelper
+import com.forpet.app.core.pdf.PetHealthPdfHelper
 import com.forpet.app.core.qr.QrCodeHelper
+import com.forpet.app.core.reminders.PetReminderHelper
+import com.forpet.app.core.share.ShareCardHelper
 import com.forpet.app.data.model.Pet
 import com.forpet.app.data.model.PetBehaviorTagOptions
 import com.forpet.app.data.model.VaccineStatus
@@ -94,7 +109,27 @@ fun PetsScreen(
     var editingPet by remember { mutableStateOf<Pet?>(null) }
     var showEditor by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Pet?>(null) }
+    var expandedPetId by remember { mutableStateOf<String?>(null) }
     var qrPet by remember { mutableStateOf<Pet?>(null) }
+    var showReviewBanner by remember { mutableStateOf(PlayReviewPromptHelper.shouldShow(context)) }
+    val cachedSnapshot = remember(state.pets.isEmpty(), state.petsError) {
+        OfflinePetCache.load(context)
+    }
+    val showingOfflineCopy = state.pets.isEmpty() && state.petsError != null && cachedSnapshot.pets.isNotEmpty()
+    val displayedPets = if (showingOfflineCopy) cachedSnapshot.pets else state.pets
+    val ownerName = state.profile?.name?.takeIf { it.isNotBlank() } ?: cachedSnapshot.ownerName
+    val ownerPhone = state.profile?.phone?.takeIf { it.isNotBlank() } ?: cachedSnapshot.ownerPhone
+
+    LaunchedEffect(state.pets, state.profile?.name, state.profile?.phone) {
+        if (state.pets.isNotEmpty()) {
+            OfflinePetCache.save(
+                context = context,
+                pets = state.pets,
+                ownerName = state.profile?.name.orEmpty(),
+                ownerPhone = state.profile?.phone.orEmpty(),
+            )
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -105,50 +140,94 @@ fun PetsScreen(
 
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(horizontal = ForpetSpacing.lg, vertical = ForpetSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
         ) {
             state.petsError?.let { err ->
                 item(key = "pets-sync-error") {
                     SyncErrorBanner(
-                        message = err,
+                        message = if (showingOfflineCopy) {
+                            "$err Showing your offline emergency copy."
+                        } else {
+                            err
+                        },
                         onRetry = { vm?.retryUserListeners() },
                     )
                 }
             }
 
-            if (state.pets.isEmpty() && state.petsError == null) {
-                item {
-                    Text(
-                        text = "No pets added yet. Add your dog, cat, or companion with vaccine reminders, microchip info, and a QR collar tag.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 20.dp),
-                    )
-                }
-            } else if (state.pets.isNotEmpty()) {
-                items(state.pets, key = { it.id }) { pet ->
-                    val vacStatus = Formatters.vaccineStatus(pet.vaccineDueDate)
+            if (showReviewBanner) {
+                item(key = "play-review-banner") {
                     ForpetCard {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Icon(Icons.Outlined.StarOutline, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text("Finding forpet helpful?", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                            Text(
+                                "A quick Play Store review helps more Hyderabad pet parents discover forpet.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ForpetPrimaryButton(
+                                    text = "Rate app",
+                                    onClick = {
+                                        showReviewBanner = false
+                                        PlayReviewPromptHelper.markRatedAndOpenStore(context)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                ForpetSecondaryButton(
+                                    text = "Later",
+                                    onClick = {
+                                        showReviewBanner = false
+                                        PlayReviewPromptHelper.markDismissed(context)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (displayedPets.isEmpty() && state.petsError == null) {
+                item {
+                    ForpetEmptyState(
+                        Icons.Outlined.Pets,
+                        "No pets added yet",
+                        "Add a companion to keep vaccine reminders, microchip info and a QR collar tag together.",
+                        showPetDuo = true,
+                    )
+                }
+            } else if (displayedPets.isNotEmpty()) {
+                items(displayedPets, key = { it.id }) { pet ->
+                    val vacStatus = Formatters.vaccineStatus(pet.vaccineDueDate)
+                    val expanded = expandedPetId == pet.id
+                    val portrait by animateDpAsState(if (expanded) 128.dp else 48.dp, spring(.78f, 400f), label = "Pet portrait")
+                    ForpetCard(modifier = Modifier.pressMotion(tilt = true)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(ForpetSpacing.sm)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
                             ) {
-                                // #24 Circular pet photo badge + age chip
+                                // Keep the actions accessible even on small screens.
                                 ForpetPhotoAvatar(
                                     photoDataUrl = pet.photoDataUrl,
                                     fallbackIcon = Icons.Outlined.Pets,
                                     tintIndex = 1,
-                                    size = 48.dp,
-                                    iconSize = 24.dp,
-                                    cornerRadius = 24.dp,
+                                    size = portrait,
+                                    iconSize = portrait / 2,
+                                    cornerRadius = portrait / 2,
+                                    modifier = Modifier.clickable(onClickLabel = "Toggle portrait") {
+                                        expandedPetId = if (expanded) null else pet.id
+                                    },
                                     contentDescription = pet.name,
                                 )
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ForpetSpacing.xs)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
+                                    FlowRow(
                                         horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.sm),
                                     ) {
                                         Text(pet.name, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
@@ -163,18 +242,88 @@ fun PetsScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            PetHealthPdfHelper.exportAndShare(
+                                                context = context,
+                                                pet = pet,
+                                                ownerName = ownerName,
+                                                ownerPhone = ownerPhone,
+                                            )
+                                            if (PlayReviewPromptHelper.recordPositiveMoment(context)) {
+                                                showReviewBanner = true
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Outlined.PictureAsPdf, contentDescription = "Export vet PDF", tint = MaterialTheme.colorScheme.primary)
+                                }
                                 IconButton(onClick = { qrPet = pet }) {
                                     Icon(Icons.Outlined.QrCode2, contentDescription = "QR ID tag", tint = MaterialTheme.colorScheme.primary)
                                 }
-                                IconButton(onClick = { editingPet = pet; showEditor = true }) {
-                                    Icon(Icons.Outlined.Edit, contentDescription = "Edit pet")
+                                if (!showingOfflineCopy) {
+                                    IconButton(onClick = { editingPet = pet; showEditor = true }) {
+                                        Icon(Icons.Outlined.Edit, contentDescription = "Edit pet")
+                                    }
+                                    IconButton(onClick = { pendingDelete = pet }) {
+                                        Icon(Icons.Outlined.Delete, contentDescription = "Delete pet", tint = semantic.danger)
+                                    }
                                 }
-                                IconButton(onClick = { pendingDelete = pet }) {
-                                    Icon(Icons.Outlined.Delete, contentDescription = "Delete pet", tint = semantic.danger)
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            PetHealthPdfHelper.exportAndShareCareHandover(
+                                                context = context,
+                                                pet = pet,
+                                                ownerName = ownerName,
+                                                ownerPhone = ownerPhone,
+                                            )
+                                            if (PlayReviewPromptHelper.recordPositiveMoment(context)) {
+                                                showReviewBanner = true
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Outlined.Share, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.size(4.dp))
+                                    Text("Care handover PDF")
+                                }
+                                TextButton(
+                                    onClick = {
+                                        scope.launch {
+                                            PetHealthPdfHelper.exportAndShareCollarSheet(
+                                                context = context,
+                                                pet = pet,
+                                                ownerName = ownerName,
+                                                ownerPhone = ownerPhone,
+                                            )
+                                            if (PlayReviewPromptHelper.recordPositiveMoment(context)) {
+                                                showReviewBanner = true
+                                            }
+                                        }
+                                    },
+                                ) {
+                                    Icon(Icons.Outlined.Print, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.size(4.dp))
+                                    Text("4-up QR sheet")
                                 }
                             }
 
-                            if (pet.behaviorTags.isNotEmpty() || vacStatus != VaccineStatus.NONE) {
+                            val dewormDue = remember(pet.id, showEditor) { PetReminderHelper.getDewormingDueDate(context, pet.id) }
+                            val dewormStatus = remember(dewormDue) { Formatters.vaccineStatus(dewormDue) }
+                            if (pet.behaviorTags.isNotEmpty() || vacStatus != VaccineStatus.NONE || dewormStatus != VaccineStatus.NONE) {
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -185,6 +334,11 @@ fun PetsScreen(
                                         StatusPill("Vaccine due soon", semantic.waitingFg, semantic.waitingBg)
                                     } else if (vacStatus == VaccineStatus.UP_TO_DATE) {
                                         StatusPill("Vaccines OK", semantic.confirmedFg, semantic.confirmedBg)
+                                    }
+                                    if (dewormStatus == VaccineStatus.OVERDUE) {
+                                        StatusPill("Deworming overdue", semantic.declinedFg, semantic.declinedBg)
+                                    } else if (dewormStatus == VaccineStatus.DUE_SOON) {
+                                        StatusPill("Deworming due soon", semantic.waitingFg, semantic.waitingBg)
                                     }
                                     pet.behaviorTags.forEach { tag ->
                                         StatusPill(tag, semantic.completedFg, semantic.completedBg)
@@ -199,6 +353,7 @@ fun PetsScreen(
                                 if (pet.lastVaccineName.isNotBlank() || pet.vaccineDueDate.isNotBlank()) {
                                     add("Vaccine: ${listOf(pet.lastVaccineName, pet.vaccineDueDate.takeIf { it.isNotBlank() }?.let { "due $it" }).filterNotNull().filter { it.isNotBlank() }.joinToString(" ")}")
                                 }
+                                if (dewormDue.isNotBlank()) add("Deworming due: $dewormDue")
                                 if (pet.notes.isNotBlank()) add(pet.notes)
                             }
                             if (details.isNotEmpty()) {
@@ -241,16 +396,8 @@ fun PetsScreen(
 
     // Pet QR ID Tag Modal
     qrPet?.let { pet ->
-        val ownerPhone = state.profile?.phone.orEmpty()
-        val qrContent = remember(pet, ownerPhone) {
-            buildString {
-                appendLine("FORPET ID TAG")
-                appendLine("Pet: ${pet.name} (${pet.type}, ${pet.breed})")
-                if (pet.allergies.isNotBlank()) appendLine("Allergies: ${pet.allergies}")
-                if (pet.microchipNumber.isNotBlank()) appendLine("Microchip: ${pet.microchipNumber}")
-                if (pet.emergencyVetPhone.isNotBlank()) appendLine("Vet: ${pet.emergencyVetName} ${pet.emergencyVetPhone}")
-                if (ownerPhone.isNotBlank()) append("Owner: ${state.profile?.name.orEmpty()} $ownerPhone")
-            }
+        val qrContent = remember(pet, ownerName, ownerPhone) {
+            ShareCardHelper.buildPetQrPayload(pet, ownerName, ownerPhone)
         }
         val qrBitmap = remember(qrContent) { QrCodeHelper.generate(qrContent, 512) }
 
@@ -262,10 +409,10 @@ fun PetsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .padding(bottom = 32.dp),
+                    .padding(horizontal = ForpetSpacing.xl)
+                    .padding(bottom = ForpetSpacing.xxl),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
             ) {
                 Text("${pet.name}'s QR Collar Tag", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
                 Text(
@@ -286,7 +433,35 @@ fun PetsScreen(
                 if (pet.microchipNumber.isNotBlank()) {
                     Text("Microchip: ${pet.microchipNumber}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 }
-                ForpetPrimaryButton(text = "Done", onClick = { qrPet = null })
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ForpetSecondaryButton(
+                        text = "Share card",
+                        icon = Icons.Outlined.Share,
+                        onClick = {
+                            scope.launch {
+                                ShareCardHelper.sharePetQrCard(context, pet, ownerName, ownerPhone)
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                    ForpetSecondaryButton(
+                        text = "Print 4-up PDF",
+                        icon = Icons.Outlined.Print,
+                        onClick = {
+                            scope.launch {
+                                PetHealthPdfHelper.exportAndShareCollarSheet(context, pet, ownerName, ownerPhone)
+                                if (PlayReviewPromptHelper.recordPositiveMoment(context)) {
+                                    showReviewBanner = true
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                ForpetPrimaryButton(
+                    text = "Done",
+                    onClick = { qrPet = null },
+                )
             }
         }
     }
@@ -306,6 +481,7 @@ fun PetsScreen(
         var vetPhone by remember(target.id) { mutableStateOf(target.emergencyVetPhone) }
         var vacName by remember(target.id) { mutableStateOf(target.lastVaccineName) }
         var vacDue by remember(target.id) { mutableStateOf(target.vaccineDueDate) }
+        var dewormDue by remember(target.id) { mutableStateOf(PetReminderHelper.getDewormingDueDate(context, target.id)) }
         var notes by remember(target.id) { mutableStateOf(target.notes) }
         var photoDataUrl by remember(target.id) { mutableStateOf(target.photoDataUrl) }
         var isEncodingPhoto by remember(target.id) { mutableStateOf(false) }
@@ -342,9 +518,9 @@ fun PetsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(horizontal = ForpetSpacing.lg)
+                    .padding(bottom = ForpetSpacing.xl),
+                verticalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
             ) {
                 Text(
                     text = if (target.id.isBlank()) "Add pet" else "Edit pet",
@@ -354,7 +530,7 @@ fun PetsScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
                 ) {
                     ForpetPhotoAvatar(
                         photoDataUrl = photoDataUrl,
@@ -434,6 +610,42 @@ fun PetsScreen(
                     OutlinedTextField(vacName, { vacName = it }, label = { Text("Last vaccine") }, placeholder = { Text("Rabies") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.weight(1f))
                     OutlinedTextField(vacDue, { vacDue = it }, label = { Text("Due (YYYY-MM-DD)") }, placeholder = { Text("2027-03-15") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.weight(1f))
                 }
+                val todayIst = remember { LocalDate.now(Formatters.HYDERABAD_ZONE) }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("1 mo" to 1L, "6 mo" to 6L, "1 yr" to 12L).forEach { (label, months) ->
+                        val presetDate = todayIst.plusMonths(months).toString()
+                        FilterChip(
+                            selected = vacDue.trim() == presetDate,
+                            onClick = { vacDue = presetDate; error = null },
+                            label = { Text("Vaccine +$label") },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    dewormDue,
+                    { dewormDue = it },
+                    label = { Text("Deworming due (optional, YYYY-MM-DD)") },
+                    placeholder = { Text("2027-02-01") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = colors,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("1 mo" to 1L, "3 mo" to 3L).forEach { (label, months) ->
+                        val presetDate = todayIst.plusMonths(months).toString()
+                        FilterChip(
+                            selected = dewormDue.trim() == presetDate,
+                            onClick = { dewormDue = presetDate; error = null },
+                            label = { Text("Deworm +$label") },
+                        )
+                    }
+                }
+                Text(
+                    "Confirm exact schedule with your vet. Local reminders notify you 7 days before and on the due date.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(vetName, { vetName = it }, label = { Text("Emergency vet") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.weight(1f))
                     OutlinedTextField(vetPhone, { vetPhone = it }, label = { Text("Vet phone") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.weight(1f))
@@ -444,22 +656,41 @@ fun PetsScreen(
                 ForpetPrimaryButton(
                     text = "Save pet",
                     enabled = !state.isBusy && !isEncodingPhoto,
+                    loading = state.isBusy || isEncodingPhoto,
+                    loadingText = if (isEncodingPhoto) "Preparing photo…" else "Saving…",
                     onClick = {
                         val trimmedDue = vacDue.trim()
+                        val trimmedDeworm = dewormDue.trim()
+                        val dateRegex = Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
                         when {
                             name.trim().isEmpty() -> error = "Please enter your pet's name."
                             type.trim().isEmpty() -> error = "Please enter your pet's type."
-                            trimmedDue.isNotEmpty() && !Regex("^[0-9]{4}-[0-9]{2}-[0-9]{2}$").matches(trimmedDue) ->
-                                error = "Due date must be YYYY-MM-DD."
-                            else -> onSavePet(
-                                target.copy(
+                            trimmedDue.isNotEmpty() && !dateRegex.matches(trimmedDue) ->
+                                error = "Vaccine due date must be YYYY-MM-DD."
+                            trimmedDeworm.isNotEmpty() && !dateRegex.matches(trimmedDeworm) ->
+                                error = "Deworming due date must be YYYY-MM-DD."
+                            else -> {
+                                val updatedPet = target.copy(
                                     name = name, type = type, breed = breed, age = age, notes = notes,
                                     weightKg = weightKg, allergies = allergies, microchipNumber = microchip,
                                     behaviorTags = tags, emergencyVetName = vetName, emergencyVetPhone = vetPhone,
                                     lastVaccineName = vacName, vaccineDueDate = trimmedDue,
                                     photoDataUrl = photoDataUrl,
-                                ),
-                            ) { showEditor = false }
+                                )
+                                if (vm != null) {
+                                    vm.savePetWithId(updatedPet) { savedId ->
+                                        PetReminderHelper.setDewormingDueDate(context, savedId, trimmedDeworm)
+                                        PetReminderHelper.scheduleForPet(
+                                            context = context,
+                                            pet = updatedPet.copy(id = savedId),
+                                            dewormingDueDate = trimmedDeworm,
+                                        )
+                                        showEditor = false
+                                    }
+                                } else {
+                                    onSavePet(updatedPet) { showEditor = false }
+                                }
+                            }
                         }
                     },
                 )
@@ -474,6 +705,8 @@ fun PetsScreen(
             confirmLabel = "Delete",
             isDestructive = true,
             onConfirm = {
+                PetReminderHelper.cancelForPet(context, pet.id)
+                PetReminderHelper.setDewormingDueDate(context, pet.id, "")
                 pendingDelete = null
                 onDeletePet(pet.id)
             },

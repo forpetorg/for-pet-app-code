@@ -20,8 +20,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
@@ -862,7 +864,7 @@ fun ListingManagerScreen(
             containerColor = MaterialTheme.colorScheme.background,
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 28.dp),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("7-day slot template", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
@@ -875,7 +877,12 @@ fun ListingManagerScreen(
                     Checkbox(evening, { evening = it })
                     Text("Evening slots (4:30 PM, 6:00 PM)")
                 }
-                ForpetPrimaryButton("Generate slots", onClick = {
+                ForpetPrimaryButton(
+                    text = "Generate slots",
+                    enabled = !state.isBusy,
+                    loading = state.isBusy,
+                    loadingText = "Generating…",
+                    onClick = {
                     showTemplateSheet = false
                     onGenerateWeeklyTemplate(morning, evening)
                 })
@@ -914,7 +921,7 @@ fun ListingManagerScreen(
             containerColor = MaterialTheme.colorScheme.background,
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 28.dp),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Pet diary · ${target.petSnapshot.name}", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
@@ -922,7 +929,7 @@ fun ListingManagerScreen(
                 OutlinedTextField(food, { food = it }, label = { Text("Food / treats given") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(medicine, { medicine = it }, label = { Text("Medicine given (optional)") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(notes, { notes = it }, label = { Text("Visit notes for owner") }, minLines = 2, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
-                ForpetPrimaryButton("Save pet diary", enabled = !state.isBusy, onClick = {
+                ForpetPrimaryButton("Save pet diary", enabled = !state.isBusy, loading = state.isBusy, loadingText = "Saving…", onClick = {
                     onSaveServiceReport(target.id, mood, food, medicine, notes) { reportTarget = null }
                 })
             }
@@ -949,13 +956,13 @@ fun ListingManagerScreen(
             containerColor = MaterialTheme.colorScheme.background,
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 28.dp),
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text("Private note · ${target.ownerName.ifBlank { "Owner" }}", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
                 Text("Only you can see this note (never shown to pet owners).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(noteText, { if (it.length <= 500) noteText = it }, label = { Text("Notes on owner or pet preferences") }, minLines = 3, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
-                ForpetPrimaryButton("Save private note", enabled = !state.isBusy, onClick = {
+                ForpetPrimaryButton("Save private note", enabled = !state.isBusy, loading = state.isBusy, loadingText = "Saving…", onClick = {
                     onSaveCustomerNote(target.ownerUid, noteText) { noteOwnerTarget = null }
                 })
             }
@@ -977,13 +984,13 @@ fun ListingManagerScreen(
             focusedBorderColor = MaterialTheme.colorScheme.primary,
         )
         ModalBottomSheet(onDismissRequest = { showServiceSheet = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.background) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(if (target.id.isBlank()) "Add service" else "Edit service", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onBackground)
                 OutlinedTextField(svcName, { svcName = it; err = null }, label = { Text("Service name") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(durationStr, { durationStr = it.filter(Char::isDigit); err = null }, label = { Text("Duration (minutes)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(priceStr, { priceStr = it; err = null }, label = { Text("Price (₹, whole rupees)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
                 err?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = semantic.danger) }
-                ForpetPrimaryButton("Save service", enabled = !state.isBusy, onClick = {
+                ForpetPrimaryButton("Save service", enabled = !state.isBusy, loading = state.isBusy, loadingText = "Saving…", onClick = {
                     val cleanDur = durationStr.trim()
                     val cleanPrice = priceStr.trim().replace(",", "").replace("₹", "").trim()
                     val dur = cleanDur.toIntOrNull()

@@ -1,5 +1,7 @@
 package com.forpet.app
 
+import com.forpet.app.ui.components.*
+import androidx.compose.ui.Alignment
 import android.Manifest
 import android.content.Intent
 import android.os.Build
@@ -10,13 +12,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -384,12 +379,22 @@ fun ForpetApp(
             return@ForpetTheme
         }
 
-        if (!state.walkthroughLoaded) {
+        var launching by rememberSaveable {
+            mutableStateOf(initialNotificationNav == null && android.animation.ValueAnimator.areAnimatorsEnabled())
+        }
+        if (launching) {
+            LaunchedEffect(Unit) {
+                kotlinx.coroutines.delay(770)
+                launching = false
+            }
+        }
+        if (launching || !state.walkthroughLoaded) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background),
-            )
+                contentAlignment = Alignment.Center,
+            ) { PawTrail(logo = true) }
             return@ForpetTheme
         }
 
@@ -475,16 +480,7 @@ fun ForpetApp(
                         onDismiss = { dismissedAnnouncement = remoteConfig.announcementText },
                     )
                 }
-                // #31 Smooth slide + fade transitions between screens
-                AnimatedContent(
-                    targetState = current,
-                    transitionSpec = {
-                        (fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 16 }) togetherWith
-                            (fadeOut(tween(150)) + slideOutHorizontally(tween(180)) { -it / 16 })
-                    },
-                    label = "routeTransition",
-                    modifier = Modifier.weight(1f),
-                ) { route ->
+                MotionRoutes(current, state.ownerBookings, state.authUser?.uid, Modifier.weight(1f)) { route ->
                 when (route) {
                     ForpetRoute.Explore -> ExploreScreen(
                         state = state,

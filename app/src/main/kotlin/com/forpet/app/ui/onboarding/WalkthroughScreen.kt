@@ -1,5 +1,6 @@
 package com.forpet.app.ui.onboarding
 
+import com.forpet.app.ui.components.*
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -64,24 +65,24 @@ private data class WalkthroughPage(
 private val Pages = listOf(
     WalkthroughPage(
         badge = "37+ Hyderabad places",
-        title = "Trusted care right near you",
-        description = "Discover local groomers, walkers, vets, boarding & trainers — plus curated 24/7 emergency clinics across Hyderabad on the map.",
+        title = "Find pet care nearby",
+        description = "Browse groomers, walkers, vets, boarding, trainers, and 24/7 clinics across Hyderabad.",
         highlights = listOf("Live distance sorting", "Road-based directions", "Offline map support"),
         icon = Icons.Outlined.Search,
         tintIndex = 1,
     ),
     WalkthroughPage(
-        badge = "Privacy-first booking",
-        title = "Book open slots with confidence",
-        description = "Pick a service, open time, and pet. Providers confirm before anything is locked, and your phone stays private until confirmed.",
+        badge = "Private bookings",
+        title = "Book verified slots",
+        description = "Choose a service, time, and pet. Your phone stays hidden until the provider confirms.",
         highlights = listOf("No hidden charges", "Real-time slot protection", "In-app chat & alerts"),
         icon = Icons.Outlined.CalendarMonth,
         tintIndex = 2,
     ),
     WalkthroughPage(
-        badge = "All pets in one place",
-        title = "Keep every pet profile ready",
-        description = "Save vaccine due dates, allergies, microchip numbers, emergency vet contacts, and a scannable QR collar tag in one place.",
+        badge = "Pet profiles",
+        title = "Save pet records",
+        description = "Track vaccines, allergies, microchips, emergency vets, and QR collar tags.",
         highlights = listOf("Vaccine reminders", "Allergy & vet notes", "Emergency QR collar tag"),
         icon = Icons.Outlined.Pets,
         tintIndex = 0,
@@ -171,26 +172,12 @@ fun WalkthroughScreen(onFinish: () -> Unit) {
                             )
                         }
                         Spacer(modifier = Modifier.height(ForpetSpacing.lg))
-                        Box(
-                            modifier = Modifier
-                                .size(112.dp)
-                                .clip(CircleShape)
-                                .background(bg),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(84.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = page.icon,
-                                    contentDescription = null,
-                                    tint = fg,
-                                    modifier = Modifier.size(44.dp),
-                                )
+                        Box(Modifier.size(132.dp).clip(CircleShape).background(bg)) {
+                            Puppy(Modifier.fillMaxSize().padding(8.dp), PupPose.Swipe) {
+                                pagerState.currentPage + pagerState.currentPageOffsetFraction - index
+                            }
+                            Surface(Modifier.align(Alignment.BottomEnd).padding(10.dp), shape = CircleShape) {
+                                Icon(page.icon, null, Modifier.padding(8.dp).size(24.dp), tint = fg)
                             }
                         }
                         Spacer(modifier = Modifier.height(ForpetSpacing.lg))
@@ -205,7 +192,8 @@ fun WalkthroughScreen(onFinish: () -> Unit) {
                             text = page.description,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
+                            textAlign = TextAlign.Start,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(modifier = Modifier.height(ForpetSpacing.lg))
                         Column(
@@ -305,7 +293,7 @@ fun WalkthroughScreen(onFinish: () -> Unit) {
         if (isLast) {
             Spacer(modifier = Modifier.height(ForpetSpacing.xs))
             ForpetSecondaryButton(
-                text = "Browse from the start",
+                text = "Back to start",
                 onClick = {
                     scope.launch { pagerState.animateScrollToPage(0) }
                 },

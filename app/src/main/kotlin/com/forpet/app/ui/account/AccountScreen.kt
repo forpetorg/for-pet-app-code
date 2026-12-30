@@ -1,5 +1,7 @@
 package com.forpet.app.ui.account
 
+import com.forpet.app.ui.components.*
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -130,9 +132,12 @@ fun AccountScreen(
         }
     }
 
+    val palette = rememberThemeReveal(state.themePreference)
+    val accountLayer = rememberGraphicsLayer()
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .themeSurface(palette, accountLayer)
             .background(MaterialTheme.colorScheme.background),
     ) {
         ForpetTopBar(
@@ -217,7 +222,7 @@ fun AccountScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.xs),
                                     ) {
-                                        Icon(Icons.Outlined.Star, null, tint = semantic.waitingFg, modifier = Modifier.size(14.dp))
+                                        TreatJar(state.profile?.loyaltyPoints ?: 0)
                                         Text(
                                             text = "${state.profile?.loyaltyPoints ?: 0} loyalty pts",
                                             style = MaterialTheme.typography.labelSmall,
@@ -243,11 +248,11 @@ fun AccountScreen(
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "Manage your pets, book services, or list your own pet care business.",
+                                    text = "Save pets, book care, or list your business.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
-                                ForpetPrimaryButton(text = "Sign in or create account", onClick = onSignIn)
+                                ForpetPrimaryButton(text = "Sign in", onClick = onSignIn)
                             }
                         }
                     }
@@ -263,7 +268,7 @@ fun AccountScreen(
                                     color = semantic.waitingFg,
                                 )
                                 Text(
-                                    text = "Open the verification link sent to ${state.authUser?.email.orEmpty()} before booking services.",
+                                    text = "Verify ${state.authUser?.email.orEmpty()} using the email link before booking.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -298,11 +303,7 @@ fun AccountScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ForpetSpacing.sm)) {
                                 Text("Appearance", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
-                                SegmentedPillToggle(
-                                    items = ThemePreference.entries.map { it.label },
-                                    selectedIndex = state.themePreference.ordinal,
-                                    onSelect = { onThemeChange(ThemePreference.entries[it]) },
-                                )
+                                ThemeSwitch(ThemePreference.entries.map { it.label }, state.themePreference.ordinal, palette, accountLayer) { onThemeChange(ThemePreference.entries[it]) }
                                 Text("Text size", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
                                 SegmentedPillToggle(
                                     items = TextSizePreference.entries.map { it.label },
@@ -319,11 +320,7 @@ fun AccountScreen(
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(ForpetSpacing.sm)) {
                             Text("Appearance", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onBackground)
-                            SegmentedPillToggle(
-                                items = ThemePreference.entries.map { it.label },
-                                selectedIndex = state.themePreference.ordinal,
-                                onSelect = { onThemeChange(ThemePreference.entries[it]) },
-                            )
+                            ThemeSwitch(ThemePreference.entries.map { it.label }, state.themePreference.ordinal, palette, accountLayer) { onThemeChange(ThemePreference.entries[it]) }
                             Text("Text size", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
                             SegmentedPillToggle(
                                 items = TextSizePreference.entries.map { it.label },
@@ -382,7 +379,7 @@ fun AccountScreen(
     if (showSignOutConfirm) {
         ConfirmDialog(
             title = "Sign out?",
-            description = "You'll stop receiving booking alerts on this device until you sign back in.",
+            description = "Booking alerts pause on this device until you sign in again.",
             confirmLabel = "Sign out",
             isDestructive = false,
             onConfirm = {
@@ -543,7 +540,7 @@ private fun AccountLinksCard(
                 HorizontalDivider(color = semantic.border)
             }
             AccountRow(
-                title = "24/7 vets, lost pets, adopt & support",
+                title = "24/7 vets, lost pets & support",
                 icon = Icons.Outlined.SupportAgent,
                 onClick = onOpenCommunity,
             )
@@ -555,7 +552,7 @@ private fun AccountLinksCard(
             )
             HorizontalDivider(color = semantic.border)
             AccountRow(
-                title = "About forpet & logo",
+                title = "About forpet",
                 icon = Icons.Outlined.Palette,
                 onClick = onOpenBrand,
             )
@@ -577,9 +574,9 @@ private fun AccountRow(
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .clickable(onClick = onClick)
-            .padding(vertical = 4.dp),
+            .padding(vertical = ForpetSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
     ) {
         Icon(
             imageVector = icon,

@@ -1,5 +1,19 @@
 package com.forpet.app.ui.provider
 
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.animation.core.animateRectAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Rect
+import com.forpet.app.ui.components.*
+import com.forpet.app.ui.ExploreUiState
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInParent
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import android.Manifest
 import android.content.Intent
 import android.os.Build
@@ -109,6 +123,7 @@ import com.forpet.app.ui.components.ServiceOptionCard
 import com.forpet.app.ui.components.SparkleStar
 import com.forpet.app.ui.components.SyncErrorBanner
 import com.forpet.app.ui.theme.ForpetColors
+import com.forpet.app.ui.theme.ForpetElevation
 import com.forpet.app.ui.theme.ForpetSpacing
 import com.forpet.app.ui.theme.LocalForpetColors
 
@@ -227,7 +242,7 @@ fun ProviderDetailScreen(
         // Collapsing Top Bar with Share button right next to Save heart (#6, #11)
         Surface(
             color = if (headerCollapsed) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background,
-            shadowElevation = if (headerCollapsed) 4.dp else 0.dp,
+            shadowElevation = if (headerCollapsed) ForpetElevation.medium else ForpetElevation.none,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
@@ -283,19 +298,29 @@ fun ProviderDetailScreen(
                     }
                 }
                 IconButton(onClick = { onToggleSaved(providerId) }) {
-                    Icon(
-                        imageVector = if (isSaved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                        contentDescription = if (isSaved) "Unsave provider" else "Save provider",
-                        tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
-                    )
+                    SavedMotion(isSaved) {
+                        Icon(
+                            imageVector = if (isSaved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                            contentDescription = if (isSaved) "Unsave provider" else "Save provider",
+                            tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
                 }
             }
         }
 
         when {
             state.providerDetailLoading && detail == null -> {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                val preview = (state.exploreState as? ExploreUiState.Loaded)?.providers?.find { it.id == providerId }
+                Column(Modifier.fillMaxWidth().padding(ForpetSpacing.lg), horizontalAlignment = Alignment.CenterHorizontally) {
+                    if (preview != null && preview.photoDataUrl.isNotBlank()) {
+                        ForpetCoverPhoto(preview.photoDataUrl, preview.businessName,
+                            Modifier.providerImage(providerId), height = 196.dp)
+                    } else if (preview != null) {
+                        ForpetAvatar(preview.serviceType.icon, preview.serviceType.tintIndex,
+                            Modifier.providerImage(providerId), size = 76.dp, iconSize = 36.dp)
+                    }
+                    PuppyLoader()
                 }
             }
 
@@ -438,8 +463,8 @@ fun ProviderDetailScreen(
                 // Sticky Bottom Footer with live price & elevation shadow (#7, #29)
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 8.dp,
-                    tonalElevation = 2.dp,
+                    shadowElevation = ForpetElevation.high,
+                    tonalElevation = ForpetElevation.low,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column {
@@ -452,7 +477,7 @@ fun ProviderDetailScreen(
                             when {
                                 isOwnListing -> {
                                     ForpetPrimaryButton(
-                                        text = "This is your listing · Manage",
+                                        text = "Manage listing",
                                         icon = Icons.Outlined.ChevronRight,
                                         onClick = onManageOwnListing,
                                     )
@@ -460,7 +485,7 @@ fun ProviderDetailScreen(
 
                                 detail.summary.isExample -> {
                                     ForpetPrimaryButton(
-                                        text = "Example listing — cannot be booked",
+                                        text = "Example — not bookable",
                                         enabled = false,
                                         onClick = {},
                                     )
@@ -468,7 +493,7 @@ fun ProviderDetailScreen(
 
                                 detail.summary.approvalStatus != ProviderApprovalStatus.APPROVED || !detail.summary.isActive -> {
                                     ForpetPrimaryButton(
-                                        text = "Listing currently unavailable",
+                                        text = "Currently unavailable",
                                         enabled = false,
                                         onClick = {},
                                     )
@@ -842,6 +867,8 @@ fun ProviderDetailScreen(
                                 ForpetPrimaryButton(
                                     text = "Send request · ${Formatters.formatInr(svc.priceInr)}",
                                     enabled = !state.isBusy && selectedPetId != null,
+                                    loading = state.isBusy,
+                                    loadingText = "Sending…",
                                     onClick = {
                                         val petId = selectedPetId ?: return@ForpetPrimaryButton
                                         onSubmitBooking(
@@ -927,6 +954,7 @@ private fun ProviderCoverHero(
         if (detail.summary.photoDataUrl.isNotBlank()) {
             ForpetCoverPhoto(
                 photoDataUrl = detail.summary.photoDataUrl,
+                modifier = Modifier.providerImage(detail.summary.id),
                 contentDescription = detail.summary.businessName,
                 height = 196.dp,
                 cornerRadius = 14.dp,
@@ -942,6 +970,7 @@ private fun ProviderCoverHero(
                 )
                 ForpetAvatar(
                     icon = detail.summary.serviceType.icon,
+                    modifier = Modifier.providerImage(detail.summary.id),
                     tintIndex = detail.summary.serviceType.tintIndex,
                     size = 76.dp,
                     iconSize = 36.dp,
@@ -1010,8 +1039,8 @@ private fun ProviderCoverHero(
             text = detail.summary.description,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(horizontal = ForpetSpacing.sm),
+            textAlign = TextAlign.Start,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -1162,8 +1191,17 @@ private fun OpenTimesSection(
                 }
             }
 
-            // #9 Time slots with end time range ("10:00 – 11:00 AM")
+            val haptics = LocalHapticFeedback.current
+            var target by remember { mutableStateOf<Rect?>(null) }
+            val highlight = MaterialTheme.colorScheme.primary
+            val bounds = if (selectedSlot != null && daySlots.any { it.id == selectedSlot.id && !it.isBooked })
+                target?.let { animateRectAsState(it, spring(.85f, 520f), label = "Selected slot") } else null
             FlowRow(
+                modifier = Modifier.drawBehind {
+                    bounds?.value?.let { r ->
+                        drawRoundRect(highlight, r.topLeft, r.size, CornerRadius(24.dp.toPx()), Stroke(3.dp.toPx()))
+                    }
+                },
                 horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(ForpetSpacing.sm),
             ) {
@@ -1178,7 +1216,12 @@ private fun OpenTimesSection(
                         modifier = Modifier
                             .heightIn(min = 42.dp)
                             .clip(RoundedCornerShape(24.dp))
-                            .let { if (!slot.isBooked) it.clickable { onSelectSlot(slot) } else it },
+                            .semantics { selected = isSelected }
+                            .onGloballyPositioned { if (isSelected) target = it.boundsInParent() }
+                            .let { if (!slot.isBooked) it.clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectSlot(slot)
+                            } else it },
                         shape = RoundedCornerShape(24.dp),
                         color = when {
                             slot.isBooked -> semantic.input

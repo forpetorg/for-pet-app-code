@@ -40,6 +40,7 @@ import com.forpet.app.core.format.Formatters
 import com.forpet.app.data.model.ProviderApprovalStatus
 import com.forpet.app.data.model.ProviderSummary
 import com.forpet.app.ui.ForpetAppState
+import com.forpet.app.ui.components.KittyLoader
 import com.forpet.app.ui.components.ForpetCard
 import com.forpet.app.ui.components.ForpetCoverPhoto
 import com.forpet.app.ui.components.ForpetPrimaryButton
@@ -116,7 +117,7 @@ fun AdminReviewScreen(
 
         if (state.adminLoading && state.adminProviders.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                KittyLoader()
             }
         } else if (filtered.isEmpty()) {
             Box(

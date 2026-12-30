@@ -1,5 +1,6 @@
 package com.forpet.app.ui.bookings
 
+import com.forpet.app.ui.components.*
 import android.content.Intent
 import android.net.Uri
 import android.provider.CalendarContract
@@ -92,6 +93,7 @@ import com.forpet.app.ui.components.ConfirmDialog
 import com.forpet.app.ui.components.ForpetAvatar
 import com.forpet.app.ui.components.ForpetCard
 import com.forpet.app.ui.components.ForpetDangerButton
+import com.forpet.app.ui.components.ForpetEmptyState
 import com.forpet.app.ui.components.ForpetPrimaryButton
 import com.forpet.app.ui.components.ForpetSecondaryButton
 import com.forpet.app.ui.components.ForpetTopBar
@@ -275,7 +277,7 @@ fun BookingsScreen(
                 )
                 Spacer(modifier = Modifier.height(ForpetSpacing.sm))
                 Text(
-                    text = "Sign in to track your upcoming, requested, and past pet care bookings.",
+                    text = "Sign in to view upcoming, pending, and past bookings.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -366,7 +368,7 @@ fun BookingsScreen(
                     if (tabIndex == 1 && filtered.isNotEmpty()) {
                         item {
                             Text(
-                                text = "Swipe a waiting request left to cancel, or tap to see progress.",
+                                text = "Swipe left to cancel a waiting request, or tap for details.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -375,16 +377,27 @@ fun BookingsScreen(
 
                     if (filtered.isEmpty() && state.bookingsError == null) {
                         item {
-                            Text(
-                                text = when (tabIndex) {
-                                    0 -> "No confirmed bookings coming up."
-                                    1 -> "No pending requests right now."
-                                    else -> "No past bookings yet."
-                                },
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = ForpetSpacing.xl),
-                            )
+                            when (tabIndex) {
+                                0 -> ForpetEmptyState(
+                                    icon = Icons.Outlined.Event,
+                                    title = "No confirmed bookings yet",
+                                    message = "When a provider confirms your request, it will appear here.",
+                                    tintIndex = 1,
+                                )
+                                1 -> ForpetEmptyState(
+                                    icon = Icons.Outlined.Schedule,
+                                    title = "No pending requests",
+                                    message = "Requests waiting for provider confirmation show up here.",
+                                    tintIndex = 2,
+                                    useCat = true,
+                                )
+                                else -> ForpetEmptyState(
+                                    icon = Icons.Outlined.CalendarMonth,
+                                    title = "No past bookings yet",
+                                    message = "Completed, declined, and cancelled visits are archived here.",
+                                    tintIndex = 3,
+                                )
+                            }
                         }
                     } else if (filtered.isNotEmpty()) {
                         // #18 Group cards under Today / Tomorrow / Dates
@@ -588,6 +601,7 @@ fun BookingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = ForpetSpacing.lg)
                     .padding(bottom = ForpetSpacing.xl),
                 verticalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
@@ -629,6 +643,8 @@ fun BookingsScreen(
                 ForpetPrimaryButton(
                     text = "Submit review",
                     enabled = !state.isBusy,
+                    loading = state.isBusy,
+                    loadingText = "Submitting…",
                     onClick = {
                         onSubmitReview(target.id, rating, comment) {
                             reviewTarget = null
@@ -768,8 +784,8 @@ fun BookingStepTrail(
                 Box(
                     modifier = Modifier
                         .width(24.dp)
+                        .padding(bottom = 20.dp)
                         .height(2.dp)
-                        .padding(bottom = ForpetSpacing.lg)
                         .background(if (stepNum < stage) MaterialTheme.colorScheme.primary else semantic.border),
                 )
             }
@@ -1194,7 +1210,7 @@ fun BookingCard(
                     BookingStatus.COMPLETED -> {
                         if (booking.reviewSubmitted) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.xs)) {
-                                Icon(Icons.Outlined.Star, null, tint = Color(0xFFD97736), modifier = Modifier.size(16.dp))
+                                Icon(Icons.Outlined.Star, null, tint = ForpetColors.AccentAmber, modifier = Modifier.size(16.dp))
                                 Text("Your rating: ${booking.reviewRating ?: 5} / 5", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
@@ -1312,7 +1328,8 @@ fun BookingChatSheet(
     val listState = rememberLazyListState()
     var draft by remember { mutableStateOf("") }
 
-    LaunchedEffect(messages.size) {
+    val seen = remember { messages.mapTo(mutableSetOf()) { it.id } }
+    LaunchedEffect(messages.lastOrNull()?.id) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
@@ -1359,8 +1376,10 @@ fun BookingChatSheet(
                 } else {
                     items(messages, key = { it.id }) { msg ->
                         val mine = msg.senderUid == myUid
+                        val arriving = remember(msg.id) { msg.id !in seen && msg.id == messages.lastOrNull()?.id }
+                        androidx.compose.runtime.SideEffect { seen.add(msg.id) }
                         Box(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().newMessage(arriving),
                             contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart,
                         ) {
                             Surface(

@@ -1,7 +1,9 @@
 package com.forpet.app.ui.account
 
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -49,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.forpet.app.core.media.ImageHelper
+import com.forpet.app.core.share.ShareCardHelper
 import com.forpet.app.data.fixtures.HyderabadDirectory
 import com.forpet.app.ui.ForpetAppState
 import com.forpet.app.ui.ForpetViewModel
@@ -131,10 +135,10 @@ fun CommunityScreen(
                                     icon = if (vet.phone != null) Icons.Outlined.Phone else Icons.Outlined.LocationOn,
                                     onClick = {
                                         if (!vet.phone.isNullOrBlank()) {
-                                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(vet.phone)}")))
+                                            safeDial(context, vet.phone)
                                         } else {
                                             val q = Uri.encode("${vet.name}, ${vet.area}, Hyderabad")
-                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$q")))
+                                            safeOpenUrl(context, "https://www.google.com/maps/search/?api=1&query=$q")
                                         }
                                     },
                                 )
@@ -194,11 +198,14 @@ fun CommunityScreen(
                                         Text(alert.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             ForpetSecondaryButton("Call", icon = Icons.Outlined.Phone, onClick = {
-                                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(alert.contactPhone)}")))
+                                                safeDial(context, alert.contactPhone)
                                             }, modifier = Modifier.weight(1f))
-                                            if (!isFound && alert.reporterUid == state.authUser?.uid) {
-                                                ForpetPrimaryButton("Mark found", onClick = { onMarkFound(alert.id) }, modifier = Modifier.weight(1f))
-                                            }
+                                            ForpetSecondaryButton("Share", icon = Icons.Outlined.Share, onClick = {
+                                                scope.launch { ShareCardHelper.shareLostPetCard(context, alert) }
+                                            }, modifier = Modifier.weight(1f))
+                                        }
+                                        if (!isFound && alert.reporterUid == state.authUser?.uid) {
+                                            ForpetPrimaryButton("Mark found", onClick = { onMarkFound(alert.id) })
                                         }
                                     }
                                 }
@@ -244,9 +251,14 @@ fun CommunityScreen(
                                         }
                                         Text("${item.age} · ${item.shelterName} · ${item.area}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
                                         Text(item.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        ForpetSecondaryButton("Call shelter", icon = Icons.Outlined.Phone, onClick = {
-                                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(item.contactPhone)}")))
-                                        })
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            ForpetSecondaryButton("Call shelter", icon = Icons.Outlined.Phone, onClick = {
+                                                safeDial(context, item.contactPhone)
+                                            }, modifier = Modifier.weight(1f))
+                                            ForpetSecondaryButton("Share", icon = Icons.Outlined.Share, onClick = {
+                                                scope.launch { ShareCardHelper.shareAdoptionCard(context, item) }
+                                            }, modifier = Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
@@ -393,6 +405,8 @@ fun CommunityScreen(
                 ForpetPrimaryButton(
                     text = "Post alert",
                     enabled = !state.isBusy && !isEncodingPhoto,
+                    loading = state.isBusy || isEncodingPhoto,
+                    loadingText = if (isEncodingPhoto) "Preparing photo…" else "Posting…",
                     onClick = {
                         when {
                             petName.isBlank() -> formError = "Enter your pet's name."
@@ -441,7 +455,12 @@ fun CommunityScreen(
                 }
                 OutlinedTextField(phone, { phone = it }, label = { Text("Contact phone") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(desc, { desc = it }, label = { Text("About the pet") }, minLines = 2, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
-                ForpetPrimaryButton("Publish listing", onClick = {
+                ForpetPrimaryButton(
+                    text = "Publish listing",
+                    enabled = !state.isBusy,
+                    loading = state.isBusy,
+                    loadingText = "Publishing…",
+                    onClick = {
                     if (petName.isNotBlank() && area.length >= 2 && phone.length >= 7) {
                         onPostAdoption(petName, petType, breed, age, shelter, area, desc, phone) { showAdoptSheet = false }
                     }
@@ -455,7 +474,7 @@ fun CommunityScreen(
         var subject by remember { mutableStateOf("") }
         var details by remember { mutableStateOf("") }
         ModalBottomSheet(onDismissRequest = { showTicketSheet = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.background) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 18.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Report or support", style = MaterialTheme.typography.headlineSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("support" to "Help", "report_provider" to "Report provider", "report_owner" to "Report owner").forEach { (id, lbl) ->
@@ -464,7 +483,12 @@ fun CommunityScreen(
                 }
                 OutlinedTextField(subject, { subject = it }, label = { Text("Subject") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(details, { details = it }, label = { Text("Details") }, minLines = 3, shape = RoundedCornerShape(14.dp), colors = colors, modifier = Modifier.fillMaxWidth())
-                ForpetPrimaryButton("Submit ticket", onClick = {
+                ForpetPrimaryButton(
+                    text = "Submit ticket",
+                    enabled = !state.isBusy,
+                    loading = state.isBusy,
+                    loadingText = "Submitting…",
+                    onClick = {
                     if (subject.length >= 3 && details.length >= 5) {
                         onSubmitTicket(category, subject, details, "") { showTicketSheet = false }
                     }
@@ -507,5 +531,21 @@ private fun CommunitySignInPromptCard(
                 onClick = onSignIn,
             )
         }
+    }
+}
+
+private fun safeDial(context: android.content.Context, phone: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(phone)}")))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No phone app available to dial $phone.", Toast.LENGTH_LONG).show()
+    }
+}
+
+private fun safeOpenUrl(context: android.content.Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No maps or browser app available.", Toast.LENGTH_LONG).show()
     }
 }
