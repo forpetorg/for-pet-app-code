@@ -72,7 +72,8 @@ android {
       buildConfigField("boolean", "USE_FIREBASE_EMULATOR", "false")
     }
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       val releaseSigning = signingConfigs.findByName("release")
       if (releaseSigning != null) {
         signingConfig = releaseSigning
@@ -102,6 +103,18 @@ android {
     buildConfig = true
     aidl = false
     shaders = false
+  }
+
+  val isBundleTask = gradle.startParameter.taskNames.any {
+    it.contains("bundle", ignoreCase = true)
+  }
+  splits {
+    abi {
+      isEnable = !isBundleTask
+      reset()
+      include("arm64-v8a", "armeabi-v7a")
+      isUniversalApk = false
+    }
   }
 
   packaging {

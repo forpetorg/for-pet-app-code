@@ -9,9 +9,11 @@
     *** Companion;
 }
 
-# Keep osmdroid classes referenced via reflection
--keep class org.osmdroid.** { *; }
--dontwarn org.osmdroid.**
+# Keep MapLibre Native SDK & GeoJSON reflection classes
+-keep class org.maplibre.** { *; }
+-dontwarn org.maplibre.**
+-keep class com.google.gson.** { *; }
+-dontwarn com.google.gson.**
 
 # Keep ZXing QR code generator
 -keep class com.google.zxing.** { *; }

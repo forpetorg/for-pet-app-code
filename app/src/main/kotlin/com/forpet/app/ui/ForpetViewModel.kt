@@ -352,7 +352,11 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val isAdmin = runCatching {
                 val user = com.forpet.app.data.firebase.FirebaseClient.auth.currentUser
-                val claims = user?.getIdToken(false)?.await()?.claims ?: emptyMap()
+                // Force-refresh once on sign-in/session resume so newly granted admin/staff claims
+                // appear immediately without requiring a manual sign-out/sign-in cycle.
+                val tokenResult = runCatching { user?.getIdToken(true)?.await() }
+                    .getOrElse { user?.getIdToken(false)?.await() }
+                val claims = tokenResult?.claims ?: emptyMap()
                 claims["admin"] == true || claims["staff"] == true
             }.getOrDefault(false)
             _state.update { it.copy(isAdminOrStaff = isAdmin) }

@@ -175,3 +175,17 @@ class PetReminderReceiver : BroadcastReceiver() {
         )
     }
 }
+
+/**
+ * Reschedules all saved pet vaccination and deworming reminders after a device reboot
+ * (AlarmManager alarms are cleared on restart).
+ */
+class PetReminderBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        val cachedPets = com.forpet.app.core.cache.OfflinePetCache.load(context).pets
+        for (pet in cachedPets) {
+            PetReminderHelper.scheduleForPet(context, pet)
+        }
+    }
+}
