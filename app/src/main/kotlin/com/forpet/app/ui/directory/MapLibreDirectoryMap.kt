@@ -7,10 +7,13 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -22,6 +25,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.forpet.app.data.model.DirectoryCategory
 import com.forpet.app.data.model.DirectoryPlace
+import kotlinx.coroutines.delay
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -70,8 +74,10 @@ internal fun MapLibreDirectoryMap(
     isRoadRoute: Boolean,
     mapStyle: MapStyleOption,
     recenterTrigger: Int,
+    reloadTrigger: Int = 0,
     onSelectPlace: (DirectoryPlace) -> Unit,
     onCameraMoved: (center: LatLng, zoom: Double) -> Unit = { _, _ -> },
+    onMapLoadIssueChange: (String?) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -80,6 +86,8 @@ internal fun MapLibreDirectoryMap(
 
     var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
     var loadedStyle by remember { mutableStateOf<Style?>(null) }
+    var mapLoadGeneration by remember { mutableIntStateOf(0) }
+    var mapFullyLoaded by remember { mutableStateOf(false) }
 
     val mapView = remember {
         MapView(context).apply {
@@ -108,6 +116,26 @@ internal fun MapLibreDirectoryMap(
 
     // Initialize MapLibreMap once.
     LaunchedEffect(mapView) {
+        mapView.addOnDidFinishLoadingMapListener {
+            mapFullyLoaded = true
+            onMapLoadIssueChange(null)
+        }
+        mapView.addOnDidFinishRenderingMapListener { fully ->
+            if (fully) {
+                mapFullyLoaded = true
+                onMapLoadIssueChange(null)
+            }
+        }
+        mapView.addOnDidFailLoadingMapListener {
+            if (!mapFullyLoaded) {
+                val hint = if (hasActiveNetwork(context)) {
+                    "Map tiles couldn't load. Check connection/VPN or use Offline Map."
+                } else {
+                    "No internet connection. Download an Offline Map to browse offline."
+                }
+                onMapLoadIssueChange(hint)
+            }
+        }
         mapView.getMapAsync { map ->
             map.uiSettings.apply {
                 isCompassEnabled = false
@@ -152,13 +180,36 @@ internal fun MapLibreDirectoryMap(
         }
     }
 
-    // Load or switch vector style and install all overlay layers cleanly.
-    LaunchedEffect(mapRef, mapStyle) {
+    // Load or switch vector style, install all overlay layers, and detect offline/timeout stalls.
+    LaunchedEffect(mapRef, mapStyle, reloadTrigger) {
         val map = mapRef ?: return@LaunchedEffect
         loadedStyle = null
+        mapFullyLoaded = false
+        val gen = mapLoadGeneration + 1
+        mapLoadGeneration = gen
+
+        if (!hasActiveNetwork(context)) {
+            onMapLoadIssueChange("No internet connection. Download an Offline Map or tap Retry.")
+        } else {
+            onMapLoadIssueChange(null)
+        }
+
         map.setStyle(Style.Builder().fromUri(mapStyle.styleUrl)) { style ->
-            installForpetLayers(context, style, isDark = mapStyle == MapStyleOption.DARK)
-            loadedStyle = style
+            if (mapLoadGeneration == gen) {
+                installForpetLayers(context, style, isDark = mapStyle == MapStyleOption.DARK)
+                loadedStyle = style
+            }
+        }
+
+        delay(10_000L)
+        if (mapLoadGeneration == gen && !mapFullyLoaded) {
+            onMapLoadIssueChange(
+                if (hasActiveNetwork(context)) {
+                    "Map tiles are slow or timing out. Check connection/VPN or try Offline Map."
+                } else {
+                    "No internet connection. Download an Offline Map or tap Retry."
+                },
+            )
         }
     }
 
@@ -222,6 +273,13 @@ internal fun MapLibreDirectoryMap(
         factory = { mapView },
         modifier = modifier,
     )
+}
+
+private fun hasActiveNetwork(context: Context): Boolean {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
 }
 
 private fun installForpetLayers(context: Context, style: Style, isDark: Boolean) {

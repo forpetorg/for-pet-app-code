@@ -72,6 +72,7 @@ import androidx.compose.material.icons.outlined.Pets
 import androidx.compose.material.icons.outlined.Phone
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.ShoppingBag
+import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -88,6 +89,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -179,6 +181,8 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
 
     // Vector map style + offline map state
     var mapStyle by remember { mutableStateOf(OfflineMapManager.getSelectedStyle(context)) }
+    var mapReloadTrigger by remember { mutableIntStateOf(0) }
+    var mapLoadIssue by remember { mutableStateOf<String?>(null) }
     var showStylePicker by remember { mutableStateOf(false) }
     var cameraCenter by remember { mutableStateOf<LatLng?>(null) }
     var searchCenterOverride by remember { mutableStateOf<LatLng?>(null) }
@@ -320,6 +324,7 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
             isRoadRoute = routeInfo?.isRoadRoute == true,
             mapStyle = mapStyle,
             recenterTrigger = recenterTrigger,
+            reloadTrigger = mapReloadTrigger,
             onSelectPlace = { place ->
                 keyboard?.hide()
                 showStylePicker = false
@@ -327,6 +332,9 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
             },
             onCameraMoved = { center, _ ->
                 cameraCenter = center
+            },
+            onMapLoadIssueChange = { issue ->
+                mapLoadIssue = issue
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -501,6 +509,64 @@ fun NearbyDirectoryScreen(onBack: () -> Unit) {
                                 maxLines = 1,
                             )
                         }
+                    }
+                }
+            }
+
+            // Non-blocking banner when map tiles fail or time out (offline / VPN / weak signal)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = mapLoadIssue != null,
+                enter = fadeIn(),
+                exit = fadeOut(),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(4.dp, RoundedCornerShape(14.dp)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.WifiOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = mapLoadIssue.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "Retry",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable {
+                                    mapLoadIssue = null
+                                    mapReloadTrigger += 1
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
+                        Text(
+                            text = "Offline",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier
+                                .clickable {
+                                    cacheSizeLabel = OfflineMapManager.getCacheSizeLabel(context)
+                                    downloadedPacks = OfflineMapManager.getDownloadedPackIds(context)
+                                    showOfflineDialog = true
+                                }
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
                     }
                 }
             }
