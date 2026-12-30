@@ -115,17 +115,19 @@ test("full booking lifecycle: privacy reveal, auto-decline, role checks, slot re
     createdAt: now,
     updatedAt: now,
   });
+  const futureSlot1 = admin.firestore.Timestamp.fromMillis(Date.now() + 2 * 60 * 60 * 1000);
+  const futureSlot2 = admin.firestore.Timestamp.fromMillis(Date.now() + 3 * 60 * 60 * 1000);
   await db.doc(`providers/${provider.uid}/openTimes/slot1`).set({
     dateKey: "2026-12-26",
     timeLabel: "10:00 AM",
-    startAt: now,
+    startAt: futureSlot1,
     status: "open",
     createdAt: now,
   });
   await db.doc(`providers/${provider.uid}/openTimes/slot2`).set({
     dateKey: "2026-12-26",
     timeLabel: "11:30 AM",
-    startAt: now,
+    startAt: futureSlot2,
     status: "open",
     createdAt: now,
   });
