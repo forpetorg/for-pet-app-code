@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -135,7 +136,8 @@ fun ListingManagerScreen(
     val vmOwner = LocalViewModelStoreOwner.current
     val vm: ForpetViewModel? = vmOwner?.let { viewModel(viewModelStoreOwner = it) }
     val semantic = LocalForpetColors.current
-    var tabIndex by remember { mutableIntStateOf(0) } // 0 Details, 1 Services, 2 Open Times, 3 Requests
+    var tabIndex by rememberSaveable { mutableIntStateOf(0) } // 0 Details, 1 Services, 2 Open Times, 3 Requests
+    var showPastSlots by rememberSaveable { mutableStateOf(false) }
 
     var editingService by remember { mutableStateOf<ServiceItem?>(null) }
     var showServiceSheet by remember { mutableStateOf(false) }
@@ -176,15 +178,82 @@ fun ListingManagerScreen(
     ) {
         ForpetTopBar(title = "Manage listing", onBack = onBack)
 
+        val listing = state.myListing
+        val todayKey = remember { LocalDate.now(Formatters.HYDERABAD_ZONE).toString() }
+        val todayVisits = state.providerRequests
+            .filter { it.status == BookingStatus.CONFIRMED && it.providerSnapshot.slotDateKey == todayKey }
+            .sortedBy { it.providerSnapshot.slotStartAtMillis }
+        val waitingRequestsCount = state.providerRequests.count { it.status == BookingStatus.WAITING }
+        val nextVisit = todayVisits.firstOrNull()
+        if (listing != null) {
+            ForpetCard(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(12.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Today · ${todayVisits.size} visit(s) · $waitingRequestsCount request(s)",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = buildString {
+                                    if (nextVisit != null) {
+                                        append("Next: ${nextVisit.providerSnapshot.slotTimeLabel} (${nextVisit.petSnapshot.name})")
+                                    } else {
+                                        append("No visits scheduled today")
+                                    }
+                                    if (listing.reviewCount > 0) {
+                                        append(" · ${String.format(java.util.Locale.ENGLISH, "%.1f", listing.averageRating)}★ (${listing.reviewCount})")
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        val (fg, bg) = when (listing.approvalStatus) {
+                            ProviderApprovalStatus.PENDING -> semantic.waitingFg to semantic.waitingBg
+                            ProviderApprovalStatus.APPROVED -> semantic.confirmedFg to semantic.confirmedBg
+                            ProviderApprovalStatus.REJECTED -> semantic.declinedFg to semantic.declinedBg
+                        }
+                        StatusPill(
+                            text = listing.approvalStatus.id.replaceFirstChar { it.uppercase() },
+                            fg = fg,
+                            bg = bg,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ForpetSecondaryButton(
+                            text = "+ Open Time",
+                            onClick = { tabIndex = 2 },
+                            modifier = Modifier.weight(1f),
+                        )
+                        ForpetPrimaryButton(
+                            text = if (waitingRequestsCount > 0) "Requests ($waitingRequestsCount)" else "View Requests",
+                            onClick = { tabIndex = 3 },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        }
+
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
             SegmentedPillToggle(
-                items = listOf("Details", "Services", "Open Times", "Requests"),
+                items = listOf("Details", "Services", "Open Times", "Requests", "Reviews"),
                 selectedIndex = tabIndex,
                 onSelect = { tabIndex = it },
             )
         }
-
-        val listing = state.myListing
         val isLocked = listing != null && listing.approvalStatus != ProviderApprovalStatus.REJECTED
         val proofScope = rememberCoroutineScope()
         val pendingProofs = remember { androidx.compose.runtime.mutableStateListOf<Pair<String, String>>() }
@@ -243,6 +312,11 @@ fun ListingManagerScreen(
             }
         }
 
+        if (tabIndex == 4) {
+            Box(modifier = Modifier.weight(1f)) {
+                ProviderReviewsTab(providerUid = listing?.id ?: state.authUser?.uid.orEmpty())
+            }
+        } else {
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -703,8 +777,11 @@ fun ListingManagerScreen(
                         item {
                             val minPrice = state.myServices.minOfOrNull { it.priceInr }
                             NoticeBanner(
-                                text = if (minPrice != null) "Starting price shown on Explore: ${Formatters.formatInr(minPrice)}"
-                                else "Add your first service so pet owners can book you.",
+                                text = if (minPrice != null) {
+                                    "Starting price shown on Explore: ${Formatters.formatInr(minPrice)}. Service and price edits apply immediately (no re-review needed)."
+                                } else {
+                                    "Add your first service so pet owners can book you."
+                                },
                                 icon = Icons.Outlined.Info,
                             )
                         }
@@ -741,11 +818,34 @@ fun ListingManagerScreen(
                                 ForpetSecondaryButton("7-day template", icon = Icons.Outlined.DateRange, enabled = !state.isBusy, onClick = { showTemplateSheet = true }, modifier = Modifier.weight(1f))
                             }
                         }
-                        val grouped = state.myOpenTimes.groupBy { it.dateKey }.toSortedMap()
+                        val nowMs = System.currentTimeMillis()
+                        val pastCount = state.myOpenTimes.count { it.startAtMillis in 1L..nowMs }
+                        val visibleSlots = if (showPastSlots) {
+                            state.myOpenTimes
+                        } else {
+                            state.myOpenTimes.filter { it.startAtMillis <= 0L || it.startAtMillis > nowMs }
+                        }
+                        if (pastCount > 0) {
+                            item(key = "toggle-past-slots") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                ) {
+                                    TextButton(onClick = { showPastSlots = !showPastSlots }) {
+                                        Text(if (showPastSlots) "Hide past ($pastCount)" else "Show past ($pastCount)")
+                                    }
+                                }
+                            }
+                        }
+                        val grouped = visibleSlots.groupBy { it.dateKey }.toSortedMap()
                         if (grouped.isEmpty()) {
                             item {
                                 Text(
-                                    "No open times yet. Add a slot or use the 7-day template to fill next week in one tap.",
+                                    if (pastCount > 0 && !showPastSlots) {
+                                        "No upcoming open times. Tap \"Show past ($pastCount)\" above or add new slots."
+                                    } else {
+                                        "No open times yet. Add a slot or use the 7-day template to fill next week in one tap."
+                                    },
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = 12.dp),
@@ -851,6 +951,7 @@ fun ListingManagerScreen(
                     }
                 }
             }
+        }
         }
     }
 

@@ -1115,7 +1115,20 @@ fun BookingCard(
                                 onClick = onWriteReport,
                             )
                         }
-                        ForpetPrimaryButton(text = "Mark completed", onClick = { onComplete?.invoke() })
+                        val visitStarted = booking.providerSnapshot.slotStartAtMillis <= 0L ||
+                            booking.providerSnapshot.slotStartAtMillis <= System.currentTimeMillis()
+                        ForpetPrimaryButton(
+                            text = "Mark completed",
+                            enabled = visitStarted,
+                            onClick = { onComplete?.invoke() },
+                        )
+                        if (!visitStarted) {
+                            Text(
+                                text = "Available after the scheduled visit start time.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (onCancelWithReason != null || onCancel != null) {
                             ForpetDangerButton(
                                 text = "Cancel booking",
