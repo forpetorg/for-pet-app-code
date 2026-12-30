@@ -680,7 +680,11 @@ fun ExploreScreen(
                                                 color = MaterialTheme.colorScheme.onSurface,
                                             )
                                             Text(
-                                                text = "Showing ${directoryFallback.size} nearby Hyderabad clinics, stores & groomers (call or directions — not booked in-app).",
+                                                text = if (directoryFallback.size > 12) {
+                                                    "Showing 12 of ${directoryFallback.size} nearby Hyderabad clinics, stores & groomers (call or directions — not booked in-app)."
+                                                } else {
+                                                    "Showing ${directoryFallback.size} nearby Hyderabad clinics, stores & groomers (call or directions — not booked in-app)."
+                                                },
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )

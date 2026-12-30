@@ -6,7 +6,7 @@ import com.forpet.app.data.model.DirectoryPlace
 
 /**
  * Curated real-world Hyderabad & Kukatpally directory places sourced from public Google/Maps listings.
- * Coordinates are approximate locality pins; tapping Directions opens exact routing in Google Maps.
+ * Coordinates are approximate locality pins; tapping Directions opens a name/address search in Google Maps.
  * These entries are informational only and cannot be booked through forpet.
  */
 object HyderabadDirectory {

@@ -1145,7 +1145,12 @@ private fun PlaceDetailCard(
                 if (place.is24Hours) {
                     StatusPill(text = "Listed 24/7 · call to confirm", fg = semantic.error, bg = semantic.errorContainer)
                 } else {
-                    StatusPill(text = place.category.label, fg = MaterialTheme.colorScheme.primary, bg = semantic.soft)
+                    val safeLabel = if (place.category == DirectoryCategory.EMERGENCY_24_7) {
+                        DirectoryCategory.VET_HOSPITAL.label
+                    } else {
+                        place.category.label
+                    }
+                    StatusPill(text = safeLabel, fg = MaterialTheme.colorScheme.primary, bg = semantic.soft)
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 Text(
@@ -1241,6 +1246,7 @@ private fun matchLocalPlaces(
             }
         }
         .map { it to distanceKmBetween(origin, LatLng(it.lat, it.lng)) }
+        .filter { (_, km) -> km <= 40.0 }
         .sortedBy { it.second }
 }
 
@@ -1263,54 +1269,78 @@ private suspend fun fetchPhotonPlaces(
         val features = JSONObject(body).optJSONArray("features") ?: return@withContext emptyList()
         buildList {
             for (i in 0 until features.length()) {
-                val feat = features.getJSONObject(i)
-                val geom = feat.optJSONObject("geometry") ?: continue
-                val coords = geom.optJSONArray("coordinates") ?: continue
-                val lng = coords.getDouble(0)
-                val lat = coords.getDouble(1)
-                val props = feat.optJSONObject("properties") ?: continue
-                val name = props.optString("name").ifBlank { continue }
-                val area = props.optString("district")
-                    .ifBlank { props.optString("suburb") }
-                    .ifBlank { props.optString("city") }
-                    .ifBlank { "Nearby" }
-                val street = listOf(
-                    props.optString("housenumber"),
-                    props.optString("street"),
-                    props.optString("city"),
-                ).filter { it.isNotBlank() }.joinToString(", ")
-                val osmVal = props.optString("osm_value").lowercase(Locale.ROOT)
-                val category = fallbackCategory ?: when {
-                    osmVal.contains("vet") || osmVal.contains("hospital") || osmVal.contains("clinic") -> DirectoryCategory.VET_HOSPITAL
-                    osmVal.contains("pet") || osmVal.contains("shop") -> DirectoryCategory.PET_STORE
-                    osmVal.contains("park") || osmVal.contains("garden") -> DirectoryCategory.PARK_TRAINING
-                    else -> DirectoryCategory.GROOMING_BOARDING
-                }
-                val nameLower = name.lowercase(Locale.ROOT)
-                // Filter out obvious non-pet false positives from OSM substring matching (e.g. "Pettol Pump").
-                val isNoise = nameLower.contains("petrol") ||
-                    nameLower.contains("pettol") ||
-                    nameLower.contains("pump") ||
-                    nameLower.contains("diesel") ||
-                    nameLower.contains("fuel") ||
-                    nameLower.contains("petty") ||
-                    nameLower.contains("petals") ||
-                    nameLower.contains("petroleum")
-                if (isNoise) continue
+                val entry = runCatching {
+                    val feat = features.getJSONObject(i)
+                    val geom = feat.optJSONObject("geometry") ?: return@runCatching null
+                    val coords = geom.optJSONArray("coordinates") ?: return@runCatching null
+                    if (coords.length() < 2) return@runCatching null
+                    val lng = coords.getDouble(0)
+                    val lat = coords.getDouble(1)
+                    if (!lat.isFinite() || !lng.isFinite() || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
+                        return@runCatching null
+                    }
+                    val props = feat.optJSONObject("properties") ?: return@runCatching null
+                    val name = props.optString("name").ifBlank { return@runCatching null }
+                    val area = props.optString("district")
+                        .ifBlank { props.optString("suburb") }
+                        .ifBlank { props.optString("city") }
+                        .ifBlank { "Nearby" }
+                    val street = listOf(
+                        props.optString("housenumber"),
+                        props.optString("street"),
+                        props.optString("city"),
+                    ).filter { it.isNotBlank() }.joinToString(", ")
+                    val osmVal = props.optString("osm_value").lowercase(Locale.ROOT)
+                    val nameLower = name.lowercase(Locale.ROOT)
+                    // Filter out obvious non-pet false positives from OSM substring matching (e.g. "Pettol Pump").
+                    val isNoise = nameLower.contains("petrol") ||
+                        nameLower.contains("pettol") ||
+                        nameLower.contains("pump") ||
+                        nameLower.contains("diesel") ||
+                        nameLower.contains("fuel") ||
+                        nameLower.contains("petty") ||
+                        nameLower.contains("petals") ||
+                        nameLower.contains("petroleum")
+                    if (isNoise) return@runCatching null
 
-                val place = DirectoryPlace(
-                    id = "osm-${props.optLong("osm_id", i.toLong())}-$name",
-                    name = name,
-                    area = area,
-                    address = street.ifBlank { area },
-                    category = category,
-                    areaGroup = DirectoryAreaGroup.ALL,
-                    lat = lat,
-                    lng = lng,
-                )
-                val km = distanceKmBetween(origin, LatLng(lat, lng))
-                // Keep live results reasonably local (within 40 km of user).
-                if (km <= 40.0) add(place to km)
+                    val openingHours = props.optString("opening_hours").trim().lowercase(Locale.ROOT)
+                    val isVerified24Hours = openingHours == "24/7"
+                    val hasAnimalContext = osmVal.contains("vet") ||
+                        osmVal.contains("pet") ||
+                        osmVal.contains("animal") ||
+                        nameLower.contains("vet") ||
+                        nameLower.contains("pet") ||
+                        nameLower.contains("animal") ||
+                        nameLower.contains("paw") ||
+                        nameLower.contains("dog") ||
+                        nameLower.contains("cat")
+
+                    val category = when {
+                        isVerified24Hours && hasAnimalContext -> DirectoryCategory.EMERGENCY_24_7
+                        osmVal.contains("vet") || ((osmVal.contains("hospital") || osmVal.contains("clinic")) && hasAnimalContext) ->
+                            DirectoryCategory.VET_HOSPITAL
+                        osmVal.contains("pet") || osmVal.contains("shop") -> DirectoryCategory.PET_STORE
+                        osmVal.contains("park") || osmVal.contains("garden") -> DirectoryCategory.PARK_TRAINING
+                        fallbackCategory != null && fallbackCategory != DirectoryCategory.EMERGENCY_24_7 -> fallbackCategory
+                        else -> DirectoryCategory.GROOMING_BOARDING
+                    }
+
+                    val place = DirectoryPlace(
+                        id = "osm-${props.optLong("osm_id", i.toLong())}-$name",
+                        name = name,
+                        area = area,
+                        address = street.ifBlank { area },
+                        category = category,
+                        areaGroup = DirectoryAreaGroup.ALL,
+                        lat = lat,
+                        lng = lng,
+                        is24Hours = isVerified24Hours,
+                    )
+                    val km = distanceKmBetween(origin, LatLng(lat, lng))
+                    // Keep live results reasonably local (within 40 km of user).
+                    if (km <= 40.0) place to km else null
+                }.getOrNull()
+                if (entry != null) add(entry)
             }
         }
     }.getOrDefault(emptyList())
@@ -1322,10 +1352,13 @@ private fun mergeAndRankPlaces(
     origin: LatLng,
 ): List<Pair<DirectoryPlace, Double>> {
     val combined = mutableListOf<Pair<DirectoryPlace, Double>>()
-    val seenNames = mutableSetOf<String>()
+    val seenKeys = mutableSetOf<String>()
     (local + live).forEach { (place, _) ->
-        val norm = place.name.trim().lowercase(Locale.ROOT)
-        if (seenNames.add(norm)) {
+        val normName = place.name.trim().lowercase(Locale.ROOT)
+        val latBucket = (place.lat * 1000).roundToInt()
+        val lngBucket = (place.lng * 1000).roundToInt()
+        val dedupeKey = "$normName|$latBucket|$lngBucket"
+        if (seenKeys.add(place.id) && seenKeys.add(dedupeKey)) {
             combined.add(place to distanceKmBetween(origin, LatLng(place.lat, place.lng)))
         }
     }
@@ -1488,7 +1521,8 @@ private suspend fun fetchOsrmRoute(origin: LatLng, dest: LatLng): RouteInfo? =
                     setRequestProperty("Accept", "application/json")
                 }
                 if (conn.responseCode != 200) {
-                    android.util.Log.w("ForpetRoute", "HTTP ${conn.responseCode} from $urlStr")
+                    val host = runCatching { URL(urlStr).host }.getOrDefault("routing")
+                    android.util.Log.w("ForpetRoute", "HTTP ${conn.responseCode} from $host")
                     return@runCatching null
                 }
                 val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
@@ -1511,7 +1545,8 @@ private suspend fun fetchOsrmRoute(origin: LatLng, dest: LatLng): RouteInfo? =
                 android.util.Log.d("ForpetRoute", "Loaded road route: ${info.points.size} pts, ${info.distanceKm} km, ${info.durationMinutes} min")
                 info
             }.onFailure { err ->
-                android.util.Log.w("ForpetRoute", "Failed $urlStr: ${err.message}")
+                val host = runCatching { URL(urlStr).host }.getOrDefault("routing")
+                android.util.Log.w("ForpetRoute", "Failed $host: ${err.message}")
             }.getOrNull()
             if (result != null) return@withContext result
         }
@@ -1550,7 +1585,16 @@ private fun openPhoneOrMapsSearch(context: Context, place: DirectoryPlace) {
 }
 
 private fun openTurnByTurnNavigation(context: Context, origin: LatLng?, place: DirectoryPlace) {
-    val navUri = Uri.parse("google.navigation:q=${place.lat},${place.lng}&mode=d")
+    // Built-in Hyderabad directory entries use approximate locality pins, so route by
+    // verified name + address query instead of sending the user to an approximate coordinate.
+    val isApproxFixturePin = place.id.startsWith("dir-")
+    val destinationQuery = if (isApproxFixturePin) {
+        "${place.name}, ${place.address.ifBlank { place.area }}"
+    } else {
+        "${place.lat},${place.lng}"
+    }
+    val encodedDest = if (isApproxFixturePin) Uri.encode(destinationQuery) else destinationQuery
+    val navUri = Uri.parse("google.navigation:q=$encodedDest&mode=d")
     val navIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
         setPackage("com.google.android.apps.maps")
         addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT)
@@ -1563,13 +1607,12 @@ private fun openTurnByTurnNavigation(context: Context, origin: LatLng?, place: D
             // Fall through to browser maps intent
         }
     }
-    val destParam = "${place.lat},${place.lng}"
     val originParam = origin?.let { "&origin=${it.latitude},${it.longitude}" }.orEmpty()
     try {
         context.startActivity(
             Intent(
                 Intent.ACTION_VIEW,
-                Uri.parse("https://www.google.com/maps/dir/?api=1$originParam&destination=$destParam&travelmode=driving"),
+                Uri.parse("https://www.google.com/maps/dir/?api=1$originParam&destination=$encodedDest&travelmode=driving"),
             ),
         )
     } catch (_: ActivityNotFoundException) {
