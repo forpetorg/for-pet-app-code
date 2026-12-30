@@ -65,9 +65,9 @@ jobs:
           java-version: "21"
       - run: npm ci
       - run: npm run build
-      - name: Run Cloud Functions tests against Firestore emulator
+      - name: Run Cloud Functions tests against Firebase emulators
         working-directory: .
-        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-forpet "npm --prefix functions test"
+        run: npx --yes firebase-tools@14 emulators:exec --only auth,firestore,functions --project forpet-dev-local "npm --prefix functions test"
 
   rules:
     name: Test Firestore Rules
