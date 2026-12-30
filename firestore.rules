@@ -56,7 +56,7 @@ rules_version = '2';
 //
 // Collection: providers/{providerId}
 // Document ID: Provider's Firebase Auth UID (must NOT start with 'example-')
-// Access: Public read ONLY when approvalStatus == 'approved' && isActive == true;
+// Access: Public read when approvalStatus == 'approved' (including paused isActive == false);
 //   owner and staff (custom claim staff==true || admin==true) may always read.
 // Fields:
 //   - ownerUid: string (required, must equal providerId, immutable on update)
@@ -413,8 +413,7 @@ service cloud.firestore {
     function isPublicProvider(providerId) {
       let providerPath = /databases/$(database)/documents/providers/$(providerId);
       return exists(providerPath) &&
-             get(providerPath).data.approvalStatus == 'approved' &&
-             get(providerPath).data.isActive == true;
+             get(providerPath).data.approvalStatus == 'approved';
     }
 
     function providerDetailsUnchangedOnUpdate() {
@@ -950,12 +949,11 @@ service cloud.firestore {
       }
     }
 
-    // 4. Provider listings (public read ONLY when approved & active; owner & staff always read)
+    // 4. Provider listings (public read when approved, including paused; pending/rejected owner & staff only)
     match /providers/{providerId} {
       allow read: if isOwner(providerId) ||
                      isStaff() ||
-                     (resource.data.approvalStatus == 'approved' &&
-                      resource.data.isActive == true);
+                     (resource.data.approvalStatus == 'approved');
       allow create: if isOwner(providerId) &&
                        isEmailVerified() &&
                        !isExampleProviderId(providerId) &&
@@ -1036,7 +1034,7 @@ service cloud.firestore {
                          !isExampleProviderId(providerId);
       }
 
-      // 6. Provider services (public read only for approved active providers; provider owner write)
+      // 6. Provider services (public read for approved providers, including paused; provider owner write)
       match /services/{serviceId} {
         allow read: if isOwner(providerId) || isStaff() || isPublicProvider(providerId);
         allow create: if isOwner(providerId) &&
@@ -1050,7 +1048,7 @@ service cloud.firestore {
                          !isExampleProviderId(providerId);
       }
 
-      // 7. Provider open time slots (public read only for approved active providers; owner create; server-only update/delete)
+      // 7. Provider open time slots (public read for approved providers, including paused; owner create; server-only update/delete)
       match /openTimes/{slotId} {
         allow read: if isOwner(providerId) || isStaff() || isPublicProvider(providerId);
         allow create: if isOwner(providerId) &&
@@ -1059,7 +1057,7 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
-      // 8. Provider reviews (public read only for approved active providers; server-only writes)
+      // 8. Provider reviews (public read for approved providers, including paused; server-only writes)
       match /reviews/{reviewId} {
         allow read: if isOwner(providerId) || isStaff() || isPublicProvider(providerId);
         allow write: if false; // Created & anonymized exclusively via backend Admin SDK

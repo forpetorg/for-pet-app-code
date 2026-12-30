@@ -158,7 +158,6 @@ class ProviderRepository(
         do {
             var query: Query = db.collection("providers")
                 .whereEqualTo("approvalStatus", ProviderApprovalStatus.APPROVED.id)
-                .whereEqualTo("isActive", true)
                 .orderBy(FieldPath.documentId(), Query.Direction.ASCENDING)
                 .limit(PROVIDERS_PAGE_SIZE)
             if (lastDoc != null) {
@@ -167,14 +166,18 @@ class ProviderRepository(
             val snap = query.get().await()
             for (doc in snap.documents) {
                 doc.toProviderSummary()
-                    ?.takeIf { it.approvalStatus == ProviderApprovalStatus.APPROVED && it.isActive }
+                    ?.takeIf { it.approvalStatus == ProviderApprovalStatus.APPROVED }
                     ?.let { collected[it.id] = it }
             }
             lastDoc = snap.documents.lastOrNull()
             pages += 1
         } while (snap.size() >= PROVIDERS_PAGE_SIZE && pages < MAX_PROVIDER_PAGES)
 
-        collected.values.sortedBy { it.businessName.lowercase(java.util.Locale.ROOT) }
+        // Keep paused/out-of-service approved providers visible, sorted below active ones.
+        collected.values.sortedWith(
+            compareByDescending<ProviderSummary> { it.isActive }
+                .thenBy { it.businessName.lowercase(java.util.Locale.ROOT) },
+        )
     }
 
     suspend fun fetchProviderDetail(providerId: String): Result<ProviderDetail> = runCatching {

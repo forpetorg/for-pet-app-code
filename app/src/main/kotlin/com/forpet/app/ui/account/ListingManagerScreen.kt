@@ -764,6 +764,63 @@ fun ListingManagerScreen(
                                     text = "Details submitted — only an admin can edit this listing while it is pending or approved.",
                                     icon = Icons.Outlined.Info,
                                 )
+                            } else {
+                                val normalizedPhoneCheck = Formatters.normalizePhone(businessPhone)
+                                val hasProof = pendingProofs.isNotEmpty() || state.myVerificationProofs.isNotEmpty()
+                                val checklistItems = buildList {
+                                    add("Business name" to (name.trim().length >= 2))
+                                    add("Area" to (area.trim().length >= 2))
+                                    add("Description (10+ chars)" to (desc.trim().length >= 10))
+                                    add("Valid business phone" to (Formatters.isValidPhone(normalizedPhoneCheck) && normalizedPhoneCheck.length in 7..24))
+                                    add("Verification reference" to (verificationRefLast4.trim().length in 4..32))
+                                    add("Cancellation policy" to policy.isNotBlank())
+                                    add("Pre-visit checklist" to checklist.isNotBlank())
+                                    add("GPS location pin" to (lat != null && lng != null))
+                                    add("Cover photo" to photoDataUrl.isNotBlank())
+                                    add("Document proof" to hasProof)
+                                    if (listing != null) {
+                                        add("At least 1 service" to state.myServices.isNotEmpty())
+                                        add("At least 1 open time slot" to state.myOpenTimes.isNotEmpty())
+                                    }
+                                }
+                                val missingCount = checklistItems.count { !it.second }
+                                ForpetCard(contentPadding = PaddingValues(ForpetSpacing.md)) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "Required before sending",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                            StatusPill(
+                                                text = if (missingCount == 0) "Ready" else "$missingCount missing",
+                                                fg = if (missingCount == 0) semantic.confirmedFg else semantic.waitingFg,
+                                                bg = if (missingCount == 0) semantic.confirmedBg else semantic.waitingBg,
+                                            )
+                                        }
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        ) {
+                                            checklistItems.forEach { (label, done) ->
+                                                StatusPill(
+                                                    text = if (done) "✓ $label" else "• $label",
+                                                    fg = if (done) semantic.confirmedFg else semantic.waitingFg,
+                                                    bg = if (done) semantic.confirmedBg else semantic.waitingBg,
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "You can update services, prices, and open times afterwards.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
 
                             error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = semantic.danger) }
@@ -778,6 +835,7 @@ fun ListingManagerScreen(
                                 onClick = {
                                     val normalizedPhone = Formatters.normalizePhone(businessPhone)
                                     val trimmedRef = verificationRefLast4.trim()
+                                    val hasProof = pendingProofs.isNotEmpty() || state.myVerificationProofs.isNotEmpty()
                                     when {
                                         name.trim().length < 2 -> error = "Enter a business name (2+ characters)."
                                         area.trim().length < 2 -> error = "Enter your area."
@@ -786,6 +844,20 @@ fun ListingManagerScreen(
                                             error = "Enter a valid business phone number."
                                         trimmedRef.length !in 4..32 ->
                                             error = "Enter 4–32 characters for your verification reference (last 4 digits or reg no.)."
+                                        policy.isBlank() ->
+                                            error = "Add your cancellation policy before sending the request."
+                                        checklist.isBlank() ->
+                                            error = "Add a pre-visit checklist before sending the request."
+                                        lat == null || lng == null ->
+                                            error = "Save your GPS location pin before sending the request."
+                                        photoDataUrl.isBlank() ->
+                                            error = "Upload a cover photo before sending the request."
+                                        !hasProof ->
+                                            error = "Upload at least one verification document proof before sending."
+                                        listing != null && state.myServices.isEmpty() ->
+                                            error = "Add at least one service in the Services tab before resending."
+                                        listing != null && state.myOpenTimes.isEmpty() ->
+                                            error = "Add at least one open time slot in Open Times before resending."
                                         vm != null -> vm.saveListing(
                                             businessName = name,
                                             description = desc,

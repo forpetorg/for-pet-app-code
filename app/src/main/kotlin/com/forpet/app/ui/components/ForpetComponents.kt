@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -484,139 +485,352 @@ fun ProviderCard(
 ) {
     val semantic = LocalForpetColors.current
     val formattedDistance = Formatters.formatDistanceKm(distanceKm)
-    ForpetCard(
+    val isOutOfService = !provider.isActive
+    val (tintBg, tintColor) = semantic.categoryTints[provider.serviceType.tintIndex.mod(semantic.categoryTints.size)]
+    val cardShape = RoundedCornerShape(22.dp)
+
+    Surface(
         onClick = onClick,
-        modifier = modifier.pressMotion(),
-        contentPadding = PaddingValues(ForpetSpacing.lg),
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = if (isOutOfService) 1.dp else 4.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isOutOfService) {
+                semantic.waitingFg.copy(alpha = 0.4f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            },
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .pressMotion(),
     ) {
         Column {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.md),
+            // ── Hero banner area with cover photo or styled gradient placeholder ──
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(142.dp)
+                    .background(
+                        Brush.linearGradient(
+                            colors = listOf(
+                                tintColor.copy(alpha = if (isOutOfService) 0.14f else 0.28f),
+                                tintColor.copy(alpha = if (isOutOfService) 0.06f else 0.12f),
+                                MaterialTheme.colorScheme.primary.copy(alpha = if (isOutOfService) 0.05f else 0.16f),
+                            ),
+                        ),
+                    ),
             ) {
-                ForpetPhotoAvatar(
-                    photoDataUrl = provider.photoDataUrl,
-                    modifier = Modifier.providerImage(provider.id),
-                    fallbackIcon = provider.serviceType.icon,
-                    tintIndex = provider.serviceType.tintIndex,
-                    contentDescription = provider.businessName,
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = provider.businessName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                if (provider.photoDataUrl.isNotBlank()) {
+                    ForpetCoverPhoto(
+                        photoDataUrl = provider.photoDataUrl,
+                        contentDescription = provider.businessName,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .providerImage(provider.id),
+                        height = 142.dp,
                     )
-                    Spacer(modifier = Modifier.height(ForpetSpacing.xs))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.sm),
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.86f)),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.xs),
-                            modifier = Modifier.weight(1f, fill = false),
+                        Icon(
+                            imageVector = provider.serviceType.icon,
+                            contentDescription = null,
+                            tint = if (isOutOfService) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.size(32.dp),
+                        )
+                    }
+                }
+
+                // Subtle bottom scrim for readable floating chips
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = if (provider.photoDataUrl.isNotBlank()) 0.56f else 0.14f),
+                                ),
+                            ),
+                        ),
+                )
+
+                // Top-left: Service category floating pill
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = provider.serviceType.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = provider.serviceType.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+
+                // Top-right: Save heart button
+                if (onToggleSaved != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(10.dp),
+                    ) {
+                        IconButton(
+                            onClick = onToggleSaved,
+                            modifier = Modifier.size(36.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.LocationOn,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(14.dp),
-                            )
-                            Text(
-                                text = provider.area,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            SavedMotion(isSaved) {
+                                Icon(
+                                    imageVector = if (isSaved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = if (isSaved) "Remove from saved" else "Save provider",
+                                    tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
-                        if (formattedDistance != null) {
-                            StatusPill(
-                                text = formattedDistance,
-                                fg = MaterialTheme.colorScheme.primary,
-                                bg = semantic.soft,
-                            )
-                        }
-                        if (provider.averageRating != null && provider.reviewCount > 0) {
+                    }
+                }
+
+                // Bottom-left: Rating pill (when rated) or Example pill
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (provider.averageRating != null && provider.reviewCount > 0) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                        ) {
                             Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Star,
                                     contentDescription = null,
                                     tint = ForpetColors.AccentAmber,
-                                    modifier = Modifier.size(14.dp),
+                                    modifier = Modifier.size(13.dp),
                                 )
                                 Text(
                                     text = "${"%.1f".format(provider.averageRating)} (${provider.reviewCount})",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                 )
                             }
                         }
                     }
-                }
-                if (onToggleSaved != null) {
-                    IconButton(
-                        onClick = onToggleSaved,
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                    ) {
-                        SavedMotion(isSaved) {
-                            Icon(
-                                imageVector = if (isSaved) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                                contentDescription = if (isSaved) "Remove from saved" else "Save provider",
-                                tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                    if (provider.isExample) {
+                        ExamplePill()
                     }
-                } else {
-                    Icon(
-                        imageVector = Icons.Outlined.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(20.dp),
-                    )
+                }
+
+                // Bottom-right: Distance badge
+                if (formattedDistance != null) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(12.dp),
+                    ) {
+                        Text(
+                            text = formattedDistance,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        )
+                    }
                 }
             }
-            Spacer(modifier = Modifier.height(ForpetSpacing.md))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.sm),
-            ) {
-                CategoryPill(
-                    text = provider.serviceType.label,
-                    tintIndex = provider.serviceType.tintIndex,
-                )
-                if (provider.isExample) {
-                    ExamplePill()
-                }
-                Spacer(modifier = Modifier.weight(1f))
-                val priceText = provider.startingPriceInr
-                if (priceText != null && priceText > 0) {
-                    Row(verticalAlignment = Alignment.Bottom) {
+
+            // ── Out-of-service banner (kept visible, never removed from list) ──
+            if (isOutOfService) {
+                Surface(
+                    color = semantic.waitingBg,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = null,
+                            tint = semantic.waitingFg,
+                            modifier = Modifier.size(15.dp),
+                        )
                         Text(
-                            text = "from ",
+                            text = "Not provider presently, it's out of service.",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = semantic.waitingFg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            // ── Card body ──
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = provider.businessName,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (!isOutOfService && !provider.isExample) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = "Verified provider",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.LocationOn,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = provider.area,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (provider.description.isNotBlank()) {
+                    Text(
+                        text = provider.description.trim(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val priceText = provider.startingPriceInr
+                    if (priceText != null && priceText > 0) {
+                        Column {
+                            Text(
+                                text = "Starting from",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = Formatters.formatInr(priceText),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = if (isOutOfService) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Pricing soon",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Text(
-                            text = Formatters.formatInr(priceText),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
                     }
-                } else {
-                    Text(
-                        text = "Pricing soon",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isOutOfService) {
+                            semantic.waitingBg
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = if (isOutOfService) "Out of service" else "View & book",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (isOutOfService) {
+                                    semantic.waitingFg
+                                } else {
+                                    MaterialTheme.colorScheme.onPrimary
+                                },
+                            )
+                            if (!isOutOfService) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ChevronRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -399,14 +399,10 @@ fun ForpetApp(
             return@ForpetTheme
         }
 
-        if (!state.hasSeenWalkthrough) {
-            WalkthroughScreen(
-                onFinish = {
-                    viewModel.completeWalkthrough()
-                    maybePromptNotifications()
-                },
-            )
-            return@ForpetTheme
+        LaunchedEffect(state.notificationPromptLoaded, state.hasPromptedNotifications) {
+            if (state.notificationPromptLoaded && !state.hasPromptedNotifications) {
+                maybePromptNotifications()
+            }
         }
 
         if (showNotifPromptDialog) {
@@ -424,6 +420,65 @@ fun ForpetApp(
                     viewModel.markNotificationPrompted()
                 },
             )
+        }
+
+        if (!state.hasSeenWalkthrough) {
+            WalkthroughScreen(
+                onFinish = {
+                    viewModel.completeWalkthrough()
+                    maybePromptNotifications()
+                },
+            )
+            return@ForpetTheme
+        }
+
+        if (!state.isSignedIn) {
+            var showPrivacyFromAuth by remember { mutableStateOf(false) }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .imePadding(),
+            ) {
+                if (showPrivacyFromAuth) {
+                    PrivacyScreen(onBack = { showPrivacyFromAuth = false })
+                } else {
+                    AuthScreen(
+                        isBusy = state.isBusy,
+                        serverError = state.authError,
+                        serverInfo = state.authInfo,
+                        onClearError = viewModel::clearAuthError,
+                        onCancelPending = viewModel::cancelPendingAuth,
+                        onOpenPrivacy = { showPrivacyFromAuth = true },
+                        onBack = { viewModel.cancelPendingAuth() },
+                        onSignInEmail = { email, pw ->
+                            viewModel.signInWithEmail(email, pw) { needsProfile ->
+                                if (needsProfile) {
+                                    navigate(ForpetRoute.ProfileOnboarding)
+                                } else {
+                                    finishAuthFlow()
+                                }
+                            }
+                        },
+                        onSignUpEmail = { email, pw ->
+                            viewModel.signUpWithEmail(email, pw) {
+                                navigate(ForpetRoute.ProfileOnboarding)
+                            }
+                        },
+                        onForgotPassword = viewModel::sendPasswordReset,
+                        onSignInGoogle = { ctx ->
+                            viewModel.signInWithGoogle(ctx) { needsProfile ->
+                                if (needsProfile) {
+                                    navigate(ForpetRoute.ProfileOnboarding)
+                                } else {
+                                    finishAuthFlow()
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+            return@ForpetTheme
         }
 
         val totalPendingBadge = state.pendingRequestsCount + state.ownerBookings.count { it.status.id == "waiting" }

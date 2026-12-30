@@ -335,6 +335,33 @@ fun ProviderDetailScreen(
             }
 
             detail != null -> {
+                if (!detail.summary.isActive) {
+                    Surface(
+                        color = semantic.waitingBg,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = ForpetSpacing.lg, vertical = ForpetSpacing.xs),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Info,
+                                contentDescription = null,
+                                tint = semantic.waitingFg,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Not provider presently, it's out of service.",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = semantic.waitingFg,
+                            )
+                        }
+                    }
+                }
                 val groupedSlots = remember(detail.openTimes) {
                     detail.openTimes.groupBy { it.dateKey }.toSortedMap()
                 }
