@@ -130,6 +130,7 @@ class MainActivity : ComponentActivity() {
 
     private fun handleNotificationIntent(intent: Intent?) {
         if (intent == null) return
+        val pushType = intent.getStringExtra("type")?.takeIf { it.isNotBlank() }
         val bookingId = intent.getStringExtra(ForpetNotificationHelper.EXTRA_BOOKING_ID)
             ?.takeIf { it.isNotBlank() }
             ?: intent.getStringExtra("bookingId")?.takeIf { it.isNotBlank() }
@@ -138,14 +139,12 @@ class MainActivity : ComponentActivity() {
             ?: intent.getStringExtra("channelId")?.takeIf { it.isNotBlank() }
         val explicitTab = intent.getStringExtra(ForpetNotificationHelper.EXTRA_NAVIGATE_TAB)
             ?.takeIf { it.isNotBlank() }
-        val resolvedTab = explicitTab ?: if (
+        val resolvedTab = explicitTab ?: when {
+            pushType == "provider_review" -> "manage_listing"
             channelId == ForpetNotificationHelper.CHANNEL_BOOKINGS ||
-            channelId == ForpetNotificationHelper.CHANNEL_CHAT ||
-            bookingId != null
-        ) {
-            ForpetNotificationHelper.TAB_BOOKINGS
-        } else {
-            null
+                channelId == ForpetNotificationHelper.CHANNEL_CHAT ||
+                bookingId != null -> ForpetNotificationHelper.TAB_BOOKINGS
+            else -> null
         }
         if (resolvedTab != null || bookingId != null || channelId != null) {
             pendingNotificationNav.value = NotificationNavRequest(
@@ -153,6 +152,13 @@ class MainActivity : ComponentActivity() {
                 bookingId = bookingId,
                 channelId = channelId,
             )
+            // Remove consumed extras so activity recreation/rotation never replays the old notification.
+            intent.removeExtra(ForpetNotificationHelper.EXTRA_BOOKING_ID)
+            intent.removeExtra("bookingId")
+            intent.removeExtra(ForpetNotificationHelper.EXTRA_CHANNEL_ID)
+            intent.removeExtra("channelId")
+            intent.removeExtra(ForpetNotificationHelper.EXTRA_NAVIGATE_TAB)
+            intent.removeExtra("type")
         }
     }
 
@@ -277,6 +283,12 @@ fun ForpetApp(
                     onNotificationNavConsumed()
                 }
             }
+        } else if (nav.tab == "manage_listing") {
+            viewModel.setPendingBookingNavigation(null, 0)
+            backStack.clear()
+            backStack.add(ForpetRoute.Explore)
+            backStack.add(ForpetRoute.ManageListing)
+            onNotificationNavConsumed()
         } else if (
             nav.tab == ForpetNotificationHelper.TAB_BOOKINGS ||
             nav.channelId == ForpetNotificationHelper.CHANNEL_BOOKINGS ||
@@ -621,7 +633,10 @@ fun ForpetApp(
                             viewModel.openProvider(providerId)
                             navigate(ForpetRoute.ProviderDetail(providerId))
                         },
-                        onManageProviderRequests = { navigate(ForpetRoute.ManageListing) },
+                        onManageProviderRequests = {
+                            viewModel.setPendingBookingNavigation(null, 3)
+                            navigate(ForpetRoute.ManageListing)
+                        },
                         onSubmitReview = viewModel::submitReview,
                         onOpenChat = viewModel::openBookingChat,
                         onSendMessage = viewModel::sendBookingMessage,

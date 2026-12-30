@@ -965,20 +965,28 @@ fun BookingCard(
                 }
             }
 
+            val chatClosedByDeletion = booking.ownerDeleted || booking.providerDeleted
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.xs)) {
-                if (onChat != null && booking.status in listOf(BookingStatus.WAITING, BookingStatus.CONFIRMED, BookingStatus.COMPLETED)) {
+                if (onChat != null && !chatClosedByDeletion && booking.status in listOf(BookingStatus.WAITING, BookingStatus.CONFIRMED, BookingStatus.COMPLETED)) {
                     TextButton(onClick = onChat) {
                         Icon(Icons.Outlined.ChatBubbleOutline, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.size(ForpetSpacing.xs))
                         Text("Chat", style = MaterialTheme.typography.labelMedium)
                     }
+                } else if (chatClosedByDeletion && booking.status in listOf(BookingStatus.WAITING, BookingStatus.CONFIRMED, BookingStatus.COMPLETED)) {
+                    Text(
+                        text = "Chat closed (account deleted)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                    )
                 }
-                if (!isProviderView && booking.status == BookingStatus.CONFIRMED) {
+                if (!isProviderView && booking.status == BookingStatus.CONFIRMED && booking.providerSnapshot.slotStartAtMillis > 0L) {
                     TextButton(
                         onClick = {
-                            val start = booking.providerSnapshot.slotStartAtMillis.takeIf { it > 0L }
-                                ?: System.currentTimeMillis()
-                            val end = start + (booking.serviceSnapshot.durationMinutes.coerceAtLeast(30) * 60_000L)
+                            val start = booking.providerSnapshot.slotStartAtMillis
+                            val durationMin = booking.serviceSnapshot.durationMinutes.takeIf { it > 0 } ?: 30
+                            val end = start + (durationMin * 60_000L)
                             val intent = Intent(Intent.ACTION_INSERT).apply {
                                 data = CalendarContract.Events.CONTENT_URI
                                 putExtra(CalendarContract.Events.TITLE, "forpet: ${booking.serviceSnapshot.name}")
@@ -987,7 +995,11 @@ fun BookingCard(
                                 putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
                                 putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end)
                             }
-                            runCatching { context.startActivity(intent) }
+                            runCatching { context.startActivity(intent) }.onFailure {
+                                val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Booking", Formatters.buildReceiptText(booking)))
+                                android.widget.Toast.makeText(context, "No calendar app found. Booking summary copied.", android.widget.Toast.LENGTH_LONG).show()
+                            }
                         },
                     ) {
                         Icon(Icons.Outlined.Event, null, modifier = Modifier.size(16.dp))
@@ -1038,7 +1050,20 @@ fun BookingCard(
                     }
 
                     BookingStatus.CONFIRMED -> {
-                        val phoneVisible = Formatters.isBookingPhoneVisible(booking)
+                        var nowTick by remember(booking.id, booking.providerSnapshot.slotStartAtMillis, booking.ownerPhoneExpiresAtMillis) {
+                            mutableStateOf(System.currentTimeMillis())
+                        }
+                        val nextBoundaryMs = listOfNotNull(
+                            booking.providerSnapshot.slotStartAtMillis,
+                            booking.ownerPhoneExpiresAtMillis,
+                        ).filter { it > nowTick }.minOrNull()
+                        LaunchedEffect(nextBoundaryMs) {
+                            val target = nextBoundaryMs ?: return@LaunchedEffect
+                            val delayMs = (target - System.currentTimeMillis()).coerceAtLeast(50L).coerceAtMost(24L * 60L * 60L * 1000L)
+                            kotlinx.coroutines.delay(delayMs + 50L)
+                            nowTick = System.currentTimeMillis()
+                        }
+                        val phoneVisible = Formatters.isBookingPhoneVisible(booking, nowTick)
                         val displayPhone = activePhone?.takeIf { it.isNotBlank() }
                             ?: booking.ownerPhone?.takeIf { it.isNotBlank() }
                         if (phoneVisible) {
@@ -1108,15 +1133,16 @@ fun BookingCard(
                                 )
                             }
                         }
+                        val visitStarted = booking.providerSnapshot.slotStartAtMillis <= 0L ||
+                            booking.providerSnapshot.slotStartAtMillis <= nowTick
                         if (onWriteReport != null) {
                             ForpetSecondaryButton(
                                 text = if (booking.serviceReport != null) "Update pet diary" else "Write pet diary",
                                 icon = Icons.Outlined.EditNote,
+                                enabled = visitStarted,
                                 onClick = onWriteReport,
                             )
                         }
-                        val visitStarted = booking.providerSnapshot.slotStartAtMillis <= 0L ||
-                            booking.providerSnapshot.slotStartAtMillis <= System.currentTimeMillis()
                         ForpetPrimaryButton(
                             text = "Mark completed",
                             enabled = visitStarted,
@@ -1182,7 +1208,20 @@ fun BookingCard(
                     }
 
                     BookingStatus.CONFIRMED -> {
-                        val phoneVisible = Formatters.isBookingPhoneVisible(booking)
+                        var nowTick by remember(booking.id, booking.providerSnapshot.slotStartAtMillis, booking.ownerPhoneExpiresAtMillis) {
+                            mutableStateOf(System.currentTimeMillis())
+                        }
+                        val nextBoundaryMs = listOfNotNull(
+                            booking.providerSnapshot.slotStartAtMillis,
+                            booking.ownerPhoneExpiresAtMillis,
+                        ).filter { it > nowTick }.minOrNull()
+                        LaunchedEffect(nextBoundaryMs) {
+                            val target = nextBoundaryMs ?: return@LaunchedEffect
+                            val delayMs = (target - System.currentTimeMillis()).coerceAtLeast(50L).coerceAtMost(24L * 60L * 60L * 1000L)
+                            kotlinx.coroutines.delay(delayMs + 50L)
+                            nowTick = System.currentTimeMillis()
+                        }
+                        val phoneVisible = Formatters.isBookingPhoneVisible(booking, nowTick)
                         Surface(
                             color = semantic.soft,
                             shape = RoundedCornerShape(12.dp),
@@ -1236,7 +1275,7 @@ fun BookingCard(
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(ForpetSpacing.sm)) {
-                            if (!booking.reviewSubmitted && onRate != null) {
+                            if (!booking.reviewSubmitted && !booking.providerDeleted && onRate != null) {
                                 ForpetPrimaryButton(text = "Rate provider", icon = Icons.Outlined.Star, onClick = onRate, modifier = Modifier.weight(1f))
                             }
                             if (!booking.providerDeleted && onRebook != null) {
@@ -1354,7 +1393,12 @@ fun BookingChatSheet(
     val seen = remember { messages.mapTo(mutableSetOf()) { it.id } }
     LaunchedEffect(messages.lastOrNull()?.id) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+            val layoutInfo = listState.layoutInfo
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            val nearBottom = layoutInfo.totalItemsCount <= 1 || lastVisible >= layoutInfo.totalItemsCount - 3
+            if (nearBottom) {
+                listState.animateScrollToItem(messages.lastIndex)
+            }
         }
     }
 

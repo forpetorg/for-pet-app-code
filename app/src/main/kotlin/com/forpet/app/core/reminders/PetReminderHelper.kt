@@ -108,7 +108,7 @@ object PetReminderHelper {
             .atZone(Formatters.HYDERABAD_ZONE)
             .toInstant()
             .toEpochMilli()
-        return triggerMillis.takeIf { it > nowMillis + 60_000L }
+        return triggerMillis.takeIf { it > nowMillis }
     }
 
     private fun scheduleDueDateAlarms(

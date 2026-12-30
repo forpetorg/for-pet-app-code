@@ -413,7 +413,8 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
                                         if (oldStatus != null && oldStatus != b.status) {
                                             val msg = when (b.status) {
                                                 BookingStatus.CONFIRMED -> "Confirmed at ${b.providerSnapshot.businessName} for ${Formatters.formatDateHeader(b.providerSnapshot.slotDateKey)} · ${b.providerSnapshot.slotTimeLabel}."
-                                                BookingStatus.DECLINED -> "${b.providerSnapshot.businessName} declined your request."
+                                                BookingStatus.DECLINED -> b.declineReason?.takeIf { it.isNotBlank() }
+                                                    ?: "Your booking request at ${b.providerSnapshot.businessName} was declined."
                                                 BookingStatus.COMPLETED -> "Visit completed at ${b.providerSnapshot.businessName}. Tap to leave a review!"
                                                 BookingStatus.CANCELLED -> "Your booking at ${b.providerSnapshot.businessName} was cancelled."
                                                 BookingStatus.WAITING -> null

@@ -186,11 +186,15 @@ fun ListingManagerScreen(
         ForpetTopBar(title = "Manage listing", onBack = onBack)
 
         val todayKey = remember { LocalDate.now(Formatters.HYDERABAD_ZONE).toString() }
+        val dashboardNowMs = System.currentTimeMillis()
         val todayVisits = state.providerRequests
             .filter { it.status == BookingStatus.CONFIRMED && it.providerSnapshot.slotDateKey == todayKey }
             .sortedBy { it.providerSnapshot.slotStartAtMillis }
         val waitingRequestsCount = state.providerRequests.count { it.status == BookingStatus.WAITING }
-        val nextVisit = todayVisits.firstOrNull()
+        val overdueTodayCount = todayVisits.count { it.providerSnapshot.slotStartAtMillis in 1L..dashboardNowMs }
+        val nextVisit = todayVisits.firstOrNull {
+            it.providerSnapshot.slotStartAtMillis <= 0L || it.providerSnapshot.slotStartAtMillis > dashboardNowMs
+        }
         if (listing != null) {
             ForpetCard(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -204,7 +208,7 @@ fun ListingManagerScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Today · ${todayVisits.size} visit(s) · $waitingRequestsCount request(s)",
+                                text = "Today · ${todayVisits.size} visit(s) · $waitingRequestsCount pending request(s)",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -212,8 +216,13 @@ fun ListingManagerScreen(
                                 text = buildString {
                                     if (nextVisit != null) {
                                         append("Next: ${nextVisit.providerSnapshot.slotTimeLabel} (${nextVisit.petSnapshot.name})")
+                                    } else if (overdueTodayCount > 0) {
+                                        append("$overdueTodayCount overdue visit(s) to complete")
                                     } else {
-                                        append("No visits scheduled today")
+                                        append("No upcoming visits today")
+                                    }
+                                    if (nextVisit != null && overdueTodayCount > 0) {
+                                        append(" · $overdueTodayCount overdue")
                                     }
                                     if (listing.reviewCount > 0) {
                                         append(" · ${String.format(java.util.Locale.ENGLISH, "%.1f", listing.averageRating)}★ (${listing.reviewCount})")
