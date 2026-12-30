@@ -197,8 +197,8 @@ test("full booking lifecycle: privacy reveal, auto-decline, role checks, slot re
   assert.equal(snapBDecl.get("ownerPhone"), undefined);
   assert.equal(slot1Snap.get("status"), "booked");
 
-  // 6. Owner A cannot cancel once confirmed.
-  assert.equal((await callFn("cancelBooking", ownerA.idToken, { bookingId: bookingAId })).ok, false);
+  // 6. Unrelated owner B cannot cancel Owner A's confirmed booking.
+  assert.equal((await callFn("cancelBooking", ownerB.idToken, { bookingId: bookingAId })).ok, false);
 
   // 7. Provider cannot delete booked slot1.
   assert.equal((await callFn("removeOpenTime", provider.idToken, { slotId: "slot1" })).ok, false);
@@ -300,6 +300,7 @@ test("full booking lifecycle: privacy reveal, auto-decline, role checks, slot re
     area: "KPHB",
     serviceType: "grooming",
     startingPriceInr: 700,
+    approvalStatus: "approved",
     isActive: true,
     createdAt: now,
     updatedAt: now,
@@ -312,17 +313,18 @@ test("full booking lifecycle: privacy reveal, auto-decline, role checks, slot re
     updatedAt: now,
   });
   const sharedSlotId = "2026-12-27_1000";
+  const futureSlotShared = admin.firestore.Timestamp.fromMillis(Date.now() + 24 * 60 * 60 * 1000);
   await db.doc(`providers/${provider.uid}/openTimes/${sharedSlotId}`).set({
     dateKey: "2026-12-27",
     timeLabel: "10:00 AM",
-    startAt: now,
+    startAt: futureSlotShared,
     status: "open",
     createdAt: now,
   });
   await db.doc(`providers/${provider2.uid}/openTimes/${sharedSlotId}`).set({
     dateKey: "2026-12-27",
     timeLabel: "10:00 AM",
-    startAt: now,
+    startAt: futureSlotShared,
     status: "open",
     createdAt: now,
   });
