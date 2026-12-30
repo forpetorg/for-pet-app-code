@@ -351,6 +351,7 @@ internal fun AdminControlsTab() {
     var maintenanceMessage by remember { mutableStateOf("") }
     var announcementText by remember { mutableStateOf("") }
     var minVersionCode by remember { mutableStateOf("1") }
+    var loadedSuccessfully by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf<String?>(null) }
@@ -367,6 +368,7 @@ internal fun AdminControlsTab() {
                     maintenanceMessage = (res["maintenanceMessage"] as? String).orEmpty()
                     announcementText = (res["announcementText"] as? String).orEmpty()
                     minVersionCode = (((res["minVersionCode"] as? Number)?.toInt()) ?: 1).toString()
+                    loadedSuccessfully = true
                 }
                 .onFailure { error = it.localizedMessage ?: "Could not load app controls." }
             loading = false
@@ -402,8 +404,13 @@ internal fun AdminControlsTab() {
                         ForpetTextField(value = minVersionCode, onValueChange = { minVersionCode = it.filter(Char::isDigit) }, label = "Min versionCode", placeholder = "1")
                         ForpetPrimaryButton(
                             text = if (saving) "Saving..." else "Save app controls",
-                            enabled = !saving,
+                            enabled = loadedSuccessfully && !saving && !loading,
                             onClick = {
+                                val parsedMinVersion = minVersionCode.toIntOrNull()
+                                if (parsedMinVersion == null || parsedMinVersion < 1) {
+                                    error = "Enter a valid positive integer for Min versionCode."
+                                    return@ForpetPrimaryButton
+                                }
                                 scope.launch {
                                     saving = true
                                     statusMsg = null
@@ -417,7 +424,7 @@ internal fun AdminControlsTab() {
                                                 "maintenanceMode" to maintenanceMode,
                                                 "maintenanceMessage" to maintenanceMessage,
                                                 "announcementText" to announcementText,
-                                                "minVersionCode" to (minVersionCode.toIntOrNull() ?: 1),
+                                                "minVersionCode" to parsedMinVersion,
                                             ),
                                         )
                                     }.onSuccess { statusMsg = "Saved! (Admin-only enforced on server.)" }

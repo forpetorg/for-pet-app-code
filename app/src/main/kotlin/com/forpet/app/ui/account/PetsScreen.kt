@@ -121,7 +121,7 @@ fun PetsScreen(
     val ownerPhone = state.profile?.phone?.takeIf { it.isNotBlank() } ?: cachedSnapshot.ownerPhone
 
     LaunchedEffect(state.authUser?.uid, state.pets, state.petsError, state.profile?.name, state.profile?.phone) {
-        if (state.authUser != null && state.petsError == null) {
+        if (state.authUser != null && state.petsError == null && state.pets.isNotEmpty()) {
             OfflinePetCache.save(
                 context = context,
                 pets = state.pets,
@@ -756,8 +756,6 @@ fun PetsScreen(
             confirmLabel = "Delete",
             isDestructive = true,
             onConfirm = {
-                PetReminderHelper.cancelForPet(context, pet.id)
-                PetReminderHelper.setDewormingDueDate(context, pet.id, "")
                 pendingDelete = null
                 onDeletePet(pet.id)
             },

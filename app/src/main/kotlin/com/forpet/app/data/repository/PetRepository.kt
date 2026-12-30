@@ -67,6 +67,10 @@ class PetRepository(
             val parsed = runCatching { java.time.LocalDate.parse(dueDate) }.getOrNull()
             require(parsed != null) { "Please enter a valid calendar date for the vaccine due date." }
         }
+        val cleanMicrochip = pet.microchipNumber.trim()
+        require(cleanMicrochip.length <= 64) {
+            "Microchip number must be 64 characters or fewer (currently ${cleanMicrochip.length})."
+        }
         val cleanAllergies = pet.allergies.trim()
         require(cleanAllergies.length <= 200) {
             "Allergy notes must be 200 characters or fewer (currently ${cleanAllergies.length})."

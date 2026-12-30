@@ -170,12 +170,13 @@ fun CommunityScreen(
                                 showLostSheet = true
                             })
                         }
-                        if (state.lostPets.isEmpty() && state.lostPetsError == null) {
+                        val visibleLostPets = state.lostPets.filter { it.status != "hidden" }
+                        if (visibleLostPets.isEmpty() && state.lostPetsError == null) {
                             item {
                                 Text("No active lost pet alerts in Hyderabad right now.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                        } else if (state.lostPets.isNotEmpty()) {
-                            items(state.lostPets, key = { it.id }) { alert ->
+                        } else if (visibleLostPets.isNotEmpty()) {
+                            items(visibleLostPets, key = { it.id }) { alert ->
                                 val isFound = alert.status == "found"
                                 ForpetCard {
                                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -246,12 +247,13 @@ fun CommunityScreen(
                                 showAdoptSheet = true
                             })
                         }
-                        if (state.adoptions.isEmpty() && state.adoptionsError == null) {
+                        val visibleAdoptions = state.adoptions.filter { it.status != "hidden" }
+                        if (visibleAdoptions.isEmpty() && state.adoptionsError == null) {
                             item {
                                 Text("No adoption listings right now.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                        } else if (state.adoptions.isNotEmpty()) {
-                            items(state.adoptions, key = { it.id }) { item ->
+                        } else if (visibleAdoptions.isNotEmpty()) {
+                            items(visibleAdoptions, key = { it.id }) { item ->
                                 ForpetCard {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

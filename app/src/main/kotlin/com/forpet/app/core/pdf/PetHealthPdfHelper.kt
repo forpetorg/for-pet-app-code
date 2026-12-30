@@ -565,6 +565,9 @@ object PetHealthPdfHelper {
         y: Float,
         tp: TextPaint,
     ): Float {
+        if (value.length > 52) {
+            return drawWrappedRow(canvas, label, value, x, y, tp)
+        }
         tp.color = MUTED
         tp.textSize = 10.5f
         tp.typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
@@ -573,7 +576,7 @@ object PetHealthPdfHelper {
         tp.color = INK
         tp.textSize = 11f
         tp.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        canvas.drawText(value.take(56), x + 150f, y, tp)
+        canvas.drawText(value, x + 150f, y, tp)
         return y + 22f
     }
 

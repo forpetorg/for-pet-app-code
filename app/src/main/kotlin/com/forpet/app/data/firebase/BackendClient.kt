@@ -129,16 +129,29 @@ object BackendClient {
                 }
 
                 val dataObj = json?.optJSONObject("data") ?: JSONObject()
-                buildMap {
-                    val keys = dataObj.keys()
-                    while (keys.hasNext()) {
-                        val k = keys.next()
-                        put(k, dataObj.opt(k))
-                    }
-                }
+                jsonObjectToMap(dataObj)
             } finally {
                 conn.disconnect()
             }
         }
+    }
+
+    private fun jsonObjectToMap(obj: JSONObject): Map<String, Any?> = buildMap {
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            put(k, jsonValueToKotlin(obj.opt(k)))
+        }
+    }
+
+    private fun jsonValueToKotlin(value: Any?): Any? = when (value) {
+        null, JSONObject.NULL -> null
+        is JSONObject -> jsonObjectToMap(value)
+        is org.json.JSONArray -> buildList(value.length()) {
+            for (i in 0 until value.length()) {
+                add(jsonValueToKotlin(value.opt(i)))
+            }
+        }
+        else -> value
     }
 }

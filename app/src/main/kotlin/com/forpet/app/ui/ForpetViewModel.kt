@@ -994,7 +994,8 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
             }
-            val petIds = _state.value.pets.map { it.id }
+            val cachedPetIds = com.forpet.app.core.cache.OfflinePetCache.load(getApplication()).pets.map { it.id }
+            val petIds = (_state.value.pets.map { it.id } + cachedPetIds).distinct()
             com.forpet.app.core.reminders.PetReminderHelper.clearAllLocalData(getApplication(), petIds)
             com.forpet.app.core.cache.OfflinePetCache.clear(getApplication())
             _state.update {
@@ -1045,7 +1046,11 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
         val uid = _state.value.authUser?.uid ?: return
         runBusy {
             petRepository.deletePet(uid, petId)
-                .onSuccess { toast("Pet removed") }
+                .onSuccess {
+                    com.forpet.app.core.reminders.PetReminderHelper.cancelForPet(getApplication(), petId)
+                    com.forpet.app.core.reminders.PetReminderHelper.setDewormingDueDate(getApplication(), petId, "")
+                    toast("Pet removed")
+                }
                 .onFailure { toast(it.localizedMessage ?: "Could not delete pet.") }
         }
     }

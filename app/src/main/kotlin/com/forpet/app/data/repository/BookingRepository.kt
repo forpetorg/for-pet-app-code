@@ -189,14 +189,24 @@ class BookingRepository(
         medicine: String,
         notes: String,
     ): Result<Unit> = runCatching {
+        val cleanMood = mood.trim()
+        val cleanFood = food.trim()
+        val cleanMedicine = medicine.trim()
+        val cleanNotes = notes.trim()
+        require(cleanMood.length <= 60) { "Mood must be 60 characters or fewer (currently ${cleanMood.length})." }
+        require(cleanFood.length <= 120) { "Food notes must be 120 characters or fewer (currently ${cleanFood.length})." }
+        require(cleanMedicine.length <= 120) {
+            "Medication instructions must be 120 characters or fewer (currently ${cleanMedicine.length})."
+        }
+        require(cleanNotes.length <= 400) { "Visit notes must be 400 characters or fewer (currently ${cleanNotes.length})." }
         BackendClient.call(
             "saveServiceReport",
             mapOf(
                 "bookingId" to bookingId,
-                "mood" to mood.trim().take(60),
-                "food" to food.trim().take(120),
-                "medicine" to medicine.trim().take(120),
-                "notes" to notes.trim().take(400),
+                "mood" to cleanMood,
+                "food" to cleanFood,
+                "medicine" to cleanMedicine,
+                "notes" to cleanNotes,
             ),
             functions = functions,
         )

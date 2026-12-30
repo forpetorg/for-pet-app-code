@@ -48,7 +48,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.forpet.app.ui.components.ForpetLogo
 import com.forpet.app.ui.components.ForpetPrimaryButton
-import com.forpet.app.ui.components.ForpetSecondaryButton
 import com.forpet.app.ui.theme.ForpetSpacing
 import com.forpet.app.ui.theme.LocalForpetColors
 import kotlinx.coroutines.launch
@@ -287,15 +286,6 @@ fun WalkthroughScreen(onFinish: () -> Unit) {
                     } else {
                         scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
                     }
-                },
-            )
-        }
-        if (isLast) {
-            Spacer(modifier = Modifier.height(ForpetSpacing.xs))
-            ForpetSecondaryButton(
-                text = "Back to start",
-                onClick = {
-                    scope.launch { pagerState.animateScrollToPage(0) }
                 },
             )
         }
