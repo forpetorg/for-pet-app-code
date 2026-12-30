@@ -585,7 +585,15 @@ fun BookingsScreen(
             chatError = state.chatError,
             onRetryChat = { vm?.retryBookingChat(target.id) ?: onOpenChat(target.id) },
             onSend = { text -> onSendMessage(target.id, text) },
-            onDismiss = { chatTarget = null },
+            onSendWithResult = if (vm != null) {
+                { text, onResult -> vm.sendBookingMessageWithResult(target.id, text, onResult) }
+            } else {
+                null
+            },
+            onDismiss = {
+                vm?.closeBookingChat()
+                chatTarget = null
+            },
         )
     }
 
@@ -1322,11 +1330,13 @@ fun BookingChatSheet(
     chatError: String? = null,
     onRetryChat: (() -> Unit)? = null,
     onSend: (String) -> Unit,
+    onSendWithResult: ((text: String, onResult: (Boolean) -> Unit) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val semantic = LocalForpetColors.current
     val listState = rememberLazyListState()
     var draft by remember { mutableStateOf("") }
+    var isSending by remember { mutableStateOf(false) }
 
     val seen = remember { messages.mapTo(mutableSetOf()) { it.id } }
     LaunchedEffect(messages.lastOrNull()?.id) {
@@ -1422,16 +1432,31 @@ fun BookingChatSheet(
                     modifier = Modifier.weight(1f),
                 )
                 IconButton(
+                    enabled = !isSending && draft.isNotBlank(),
                     onClick = {
-                        if (draft.isNotBlank()) {
-                            onSend(draft)
-                            draft = ""
+                        val toSend = draft
+                        if (toSend.isNotBlank() && !isSending) {
+                            if (onSendWithResult != null) {
+                                isSending = true
+                                onSendWithResult(toSend) { ok ->
+                                    isSending = false
+                                    if (ok && draft == toSend) {
+                                        draft = ""
+                                    }
+                                }
+                            } else {
+                                onSend(toSend)
+                                draft = ""
+                            }
                         }
                     },
                     modifier = Modifier
                         .size(48.dp)
                         .clip(RoundedCornerShape(24.dp))
-                        .background(MaterialTheme.colorScheme.primary),
+                        .background(
+                            if (!isSending && draft.isNotBlank()) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                        ),
                 ) {
                     Icon(Icons.AutoMirrored.Outlined.Send, "Send", tint = MaterialTheme.colorScheme.onPrimary)
                 }

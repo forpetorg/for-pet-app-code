@@ -25,6 +25,9 @@ functions/lib/
 **/node_modules/
 server/dist/
 server/
+*firebase-adminsdk*.json
+service-account*.json
+*.log
 app/build/
 app/google-services.json
 *.apk

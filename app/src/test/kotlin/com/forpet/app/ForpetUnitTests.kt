@@ -135,7 +135,7 @@ class ForpetUnitTests {
         assertTrue(receipt.contains("bk-123"))
         assertTrue(receipt.contains("₹699"))
         assertTrue(receipt.contains("payment not verified by forpet"))
-        assertTrue(receipt.contains("2026-12-26"))
+        assertTrue(receipt.contains(Formatters.formatDateHeader("2026-12-26")))
         assertFalse(receipt.contains("Ring twice"))
 
         val receiptWithNote = Formatters.buildReceiptText(b, includePrivateNote = true)
@@ -288,5 +288,16 @@ class ForpetUnitTests {
         assertTrue(err.isPermissionOrAuth)
         val ready: SyncState<List<String>> = SyncState.Ready(listOf("ok"))
         assertEquals(listOf("ok"), (ready as SyncState.Ready).data)
+    }
+
+    @Test
+    fun supportedCities_resolvesDefaultAndNearestCity() {
+        assertEquals("hyderabad", com.forpet.app.core.config.SupportedCities.byId(null).id)
+        assertEquals("hyderabad", com.forpet.app.core.config.SupportedCities.byId("unknown").id)
+        assertEquals("bengaluru", com.forpet.app.core.config.SupportedCities.byId("BENGALURU").id)
+        assertEquals(
+            "mumbai",
+            com.forpet.app.core.config.SupportedCities.nearestCity(19.08, 72.88).id,
+        )
     }
 }

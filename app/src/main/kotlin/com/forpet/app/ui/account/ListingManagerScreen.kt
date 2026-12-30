@@ -899,7 +899,15 @@ fun ListingManagerScreen(
             chatError = state.chatError,
             onRetryChat = { vm?.retryBookingChat(target.id) ?: onOpenChat(target.id) },
             onSend = { text -> onSendMessage(target.id, text) },
-            onDismiss = { chatTarget = null },
+            onSendWithResult = if (vm != null) {
+                { text, onResult -> vm.sendBookingMessageWithResult(target.id, text, onResult) }
+            } else {
+                null
+            },
+            onDismiss = {
+                vm?.closeBookingChat()
+                chatTarget = null
+            },
         )
     }
 

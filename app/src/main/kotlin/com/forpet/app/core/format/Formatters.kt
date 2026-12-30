@@ -228,7 +228,7 @@ object Formatters {
         }
     }
 
-    fun vaccineStatus(dueDate: String, today: LocalDate = LocalDate.now()): VaccineStatus {
+    fun vaccineStatus(dueDate: String, today: LocalDate = LocalDate.now(HYDERABAD_ZONE)): VaccineStatus {
         val clean = dueDate.trim()
         if (clean.isEmpty()) return VaccineStatus.NONE
         return try {
@@ -252,8 +252,11 @@ object Formatters {
         appendLine("Provider: ${booking.providerSnapshot.businessName} (${booking.providerSnapshot.area})")
         appendLine("Service: ${booking.serviceSnapshot.name} (${formatDuration(booking.serviceSnapshot.durationMinutes)})")
         appendLine("Pet: ${booking.petSnapshot.name} (${booking.petSnapshot.type})")
-        val dateText = booking.providerSnapshot.slotDateKey.ifBlank {
-            formatDateHeader(booking.providerSnapshot.slotDateKey)
+        val rawDateKey = booking.providerSnapshot.slotDateKey
+        val dateText = if (rawDateKey.isNotBlank()) {
+            formatDateHeader(rawDateKey)
+        } else {
+            ""
         }
         appendLine("Date & time: $dateText · ${booking.providerSnapshot.slotTimeLabel}")
         appendLine("Quoted amount: ${formatInr(booking.serviceSnapshot.priceInr)} (settled directly with provider; payment not verified by forpet)")

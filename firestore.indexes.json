@@ -78,6 +78,14 @@
         { "fieldPath": "serviceType", "order": "ASCENDING" },
         { "fieldPath": "businessName", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "supportTickets",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "reporterUid", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []

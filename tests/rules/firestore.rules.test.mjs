@@ -864,3 +864,98 @@ test("isFeatured and featuredUntil cannot be written or changed by clients", asy
     }),
   );
 });
+
+
+test("Section A audit: server-only chat writes, blocked direct deletes, gated unapproved subcollections, locked verification metadata", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, "users/aliceAudit"), {
+      name: "Alice",
+      phone: "+919000000101",
+      email: "alice@example.com",
+      createdAt: now(),
+      updatedAt: now(),
+    });
+    await setDoc(doc(db, "providers/provPendingAudit"), {
+      businessName: "Pending Clinic",
+      ownerName: "Dr P",
+      serviceType: "clinic",
+      area: "Kukatpally",
+      description: "Test pending provider",
+      approvalStatus: "pending",
+      isActive: true,
+      verificationSubmitted: true,
+      createdAt: now(),
+      updatedAt: now(),
+    });
+    await setDoc(doc(db, "providers/provPendingAudit/services/svc1"), {
+      name: "Consult",
+      priceInr: 400,
+      durationMinutes: 30,
+      createdAt: now(),
+    });
+    await setDoc(doc(db, "providers/provPendingAudit/openTimes/slot1"), {
+      dateKey: "2027-01-10",
+      timeLabel: "10:00 AM",
+      startAt: futureTs(24 * 60 * 60 * 1000),
+      status: "open",
+      createdAt: now(),
+    });
+    await setDoc(doc(db, "providers/provApprovedAudit"), {
+      businessName: "Approved Clinic",
+      ownerName: "Dr A",
+      serviceType: "clinic",
+      area: "Madhapur",
+      description: "Test approved provider",
+      approvalStatus: "approved",
+      isActive: true,
+      verificationSubmitted: true,
+      createdAt: now(),
+      updatedAt: now(),
+    });
+    await setDoc(doc(db, "providers/provApprovedAudit/private/verification"), {
+      providerUid: "provApprovedAudit",
+      businessPhone: "+919000000102",
+      verificationIdType: "pan",
+      verificationRefLast4: "1234",
+      submittedAt: now(),
+    });
+    await setDoc(doc(db, "bookings/bkAudit"), {
+      ownerUid: "aliceAudit",
+      providerUid: "provApprovedAudit",
+      status: "confirmed",
+    });
+  });
+
+  const aliceDb = testEnv.authenticatedContext("aliceAudit").firestore();
+  const pendingOwnerDb = testEnv.authenticatedContext("provPendingAudit").firestore();
+  const approvedOwnerDb = testEnv.authenticatedContext("provApprovedAudit").firestore();
+
+  // Direct client delete of users/{uid} and providers/{id} must fail
+  await assertFails(deleteDoc(doc(aliceDb, "users/aliceAudit")));
+  await assertFails(deleteDoc(doc(approvedOwnerDb, "providers/provApprovedAudit")));
+
+  // Direct client chat message create must fail (server-only)
+  await assertFails(
+    setDoc(doc(aliceDb, "bookings/bkAudit/messages/msg1"), {
+      senderUid: "aliceAudit",
+      senderName: "Alice",
+      text: "Bypass test",
+      createdAt: now(),
+    }),
+  );
+
+  // Public/non-owner read of unapproved provider subcollections must fail
+  await assertFails(getDoc(doc(aliceDb, "providers/provPendingAudit/services/svc1")));
+  await assertFails(getDoc(doc(aliceDb, "providers/provPendingAudit/openTimes/slot1")));
+
+  // Owner can still read their own pending provider subcollection
+  await assertSucceeds(getDoc(doc(pendingOwnerDb, "providers/provPendingAudit/services/svc1")));
+
+  // Approved provider cannot silently change verified phone/ID metadata
+  await assertFails(
+    updateDoc(doc(approvedOwnerDb, "providers/provApprovedAudit/private/verification"), {
+      businessPhone: "+919999999999",
+    }),
+  );
+});

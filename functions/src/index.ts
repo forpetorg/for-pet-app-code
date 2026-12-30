@@ -212,15 +212,24 @@ export const createBookingRequest = onCall(async (request) => {
   const slotRef = providerRef.collection("openTimes").doc(slotId);
   const bookingRef = db.collection("bookings").doc();
 
+  const configRef = db.collection("appConfig").doc("global");
   await db.runTransaction(async (tx) => {
-    const [userSnap, petSnap, providerSnap, serviceSnap, slotSnap] =
+    const [configSnap, userSnap, petSnap, providerSnap, serviceSnap, slotSnap] =
       await Promise.all([
+        tx.get(configRef),
         tx.get(userRef),
         tx.get(petRef),
         tx.get(providerRef),
         tx.get(serviceRef),
         tx.get(slotRef),
       ]);
+
+    if (configSnap.exists && configSnap.get("bookingEnabled") === false) {
+      throw new HttpsError(
+        "failed-precondition",
+        "New booking requests are temporarily paused. Please try again shortly.",
+      );
+    }
 
     if (!userSnap.exists) {
       throw new HttpsError(
@@ -246,7 +255,11 @@ export const createBookingRequest = onCall(async (request) => {
     if (!petSnap.exists) {
       throw new HttpsError("not-found", "Selected pet was not found.");
     }
-    if (!providerSnap.exists || providerSnap.get("isActive") === false) {
+    if (
+      !providerSnap.exists ||
+      providerSnap.get("approvalStatus") !== "approved" ||
+      providerSnap.get("isActive") !== true
+    ) {
       throw new HttpsError("not-found", "This provider is no longer available.");
     }
     if (!serviceSnap.exists) {
@@ -502,6 +515,7 @@ export const confirmBooking = onCall(async (request) => {
       .where("startAt", "<", endTs);
 
     const [
+      providerSnap,
       slotSnap,
       ownerSnap,
       confirmedSnap,
@@ -509,6 +523,7 @@ export const confirmBooking = onCall(async (request) => {
       waitingSnap,
       overlappingSlotsSnap,
     ] = await Promise.all([
+      tx.get(providerRef),
       tx.get(slotRef),
       tx.get(ownerRef),
       tx.get(confirmedBookingsQuery),
@@ -516,6 +531,17 @@ export const confirmBooking = onCall(async (request) => {
       tx.get(waitingBookingsQuery),
       tx.get(overlappingSlotsQuery),
     ]);
+
+    if (
+      !providerSnap.exists ||
+      providerSnap.get("approvalStatus") !== "approved" ||
+      providerSnap.get("isActive") === false
+    ) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Your provider listing must be approved and active to confirm bookings.",
+      );
+    }
 
     if (!slotSnap.exists) {
       throw new HttpsError(
@@ -760,11 +786,10 @@ export const cancelBooking = onCall(async (request) => {
     }
 
     const now = FieldValue.serverTimestamp();
-    const currentMs = Date.now();
     for (const slotSnap of slotSnaps) {
       if (!slotSnap.exists || slotSnap.get("status") !== "booked") continue;
       const slotStartMs = toMillis(slotSnap.get("startAt"));
-      if (slotStartMs === null || slotStartMs <= currentMs) continue;
+      if (slotStartMs === null) continue;
       if (
         !isSlotCoveredByOtherConfirmedBooking(
           slotSnap.id,
@@ -1033,6 +1058,13 @@ export const saveServiceReport = onCall(async (request) => {
         "Service reports can only be added to confirmed or completed bookings.",
       );
     }
+    const slotStartMs = toMillis(booking.providerSnapshot?.slotStartAt);
+    if (booking.status === "confirmed" && slotStartMs !== null && slotStartMs > Date.now()) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Service reports can only be added after the visit has started.",
+      );
+    }
     const now = FieldValue.serverTimestamp();
     tx.update(bookingRef, {
       serviceReport: { mood, food, medicine, notes, updatedAt: now },
@@ -1058,6 +1090,7 @@ export const removeOpenTime = onCall(async (request) => {
   let declinedCount = 0;
 
   await db.runTransaction(async (tx) => {
+    declinedCount = 0;
     const slotSnap = await tx.get(slotRef);
     if (!slotSnap.exists) {
       throw new HttpsError("not-found", "Time slot not found.");
@@ -1193,6 +1226,10 @@ export const submitReview = onCall(async (request) => {
         ? booking.ownerName.trim()
         : "Pet Owner";
 
+    if (!providerSnap.exists) {
+      throw new HttpsError("not-found", "Provider listing no longer exists.");
+    }
+
     tx.set(reviewRef, {
       bookingId,
       authorName,
@@ -1210,25 +1247,28 @@ export const submitReview = onCall(async (request) => {
       updatedAt: now,
     });
 
-    if (providerSnap.exists) {
-      const prevCount =
-        typeof providerSnap.get("reviewCount") === "number"
-          ? providerSnap.get("reviewCount")
-          : 0;
-      const prevAvg =
-        typeof providerSnap.get("averageRating") === "number"
-          ? providerSnap.get("averageRating")
-          : 0;
-      updatedCount = prevCount + 1;
-      updatedAverage =
-        Math.round(((prevAvg * prevCount + rating) / updatedCount) * 10) / 10;
+    const prevCount =
+      typeof providerSnap.get("reviewCount") === "number"
+        ? providerSnap.get("reviewCount")
+        : 0;
+    const prevAvg =
+      typeof providerSnap.get("averageRating") === "number"
+        ? providerSnap.get("averageRating")
+        : 0;
+    const prevSum =
+      typeof providerSnap.get("ratingSum") === "number"
+        ? providerSnap.get("ratingSum")
+        : prevAvg * prevCount;
+    const updatedSum = prevSum + rating;
+    updatedCount = prevCount + 1;
+    updatedAverage = Math.round((updatedSum / updatedCount) * 10) / 10;
 
-      tx.update(providerRef, {
-        averageRating: updatedAverage,
-        reviewCount: updatedCount,
-        updatedAt: now,
-      });
-    }
+    tx.update(providerRef, {
+      ratingSum: updatedSum,
+      averageRating: updatedAverage,
+      reviewCount: updatedCount,
+      updatedAt: now,
+    });
   });
 
   return {

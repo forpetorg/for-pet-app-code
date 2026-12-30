@@ -6,8 +6,7 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="sharedpref" path="forpet_offline_pet_cache.xml" />
+    <exclude domain="sharedpref" path="forpet_pet_reminders.xml" />
+    <exclude domain="sharedpref" path="forpet_notif_prefs.xml" />
 </full-backup-content>

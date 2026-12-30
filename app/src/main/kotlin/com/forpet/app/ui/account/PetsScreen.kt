@@ -120,8 +120,8 @@ fun PetsScreen(
     val ownerName = state.profile?.name?.takeIf { it.isNotBlank() } ?: cachedSnapshot.ownerName
     val ownerPhone = state.profile?.phone?.takeIf { it.isNotBlank() } ?: cachedSnapshot.ownerPhone
 
-    LaunchedEffect(state.pets, state.profile?.name, state.profile?.phone) {
-        if (state.pets.isNotEmpty()) {
+    LaunchedEffect(state.authUser?.uid, state.pets, state.petsError, state.profile?.name, state.profile?.phone) {
+        if (state.authUser != null && state.petsError == null) {
             OfflinePetCache.save(
                 context = context,
                 pets = state.pets,
@@ -367,9 +367,17 @@ fun PetsScreen(
                             if (pet.emergencyVetPhone.isNotBlank()) {
                                 TextButton(
                                     onClick = {
-                                        context.startActivity(
-                                            Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(pet.emergencyVetPhone)}")),
-                                        )
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(pet.emergencyVetPhone)}")),
+                                            )
+                                        }.onFailure {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                "No dialer app available on this device.",
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
                                     },
                                 ) {
                                     Icon(Icons.Outlined.Phone, null, modifier = Modifier.size(16.dp))

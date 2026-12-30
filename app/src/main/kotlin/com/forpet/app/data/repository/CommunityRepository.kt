@@ -10,6 +10,7 @@ import com.forpet.app.data.model.SupportTicket
 import com.forpet.app.data.model.SyncState
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -154,6 +155,7 @@ class CommunityRepository(
         trySend(SyncState.Loading)
         val reg = db.collection("supportTickets")
             .whereEqualTo("reporterUid", uid)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
             .limit(50)
             .addSnapshotListener { snap, error ->
                 if (error != null) {

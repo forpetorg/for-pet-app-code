@@ -71,6 +71,15 @@ object PetReminderHelper {
         return scheduled
     }
 
+    fun cancelAllForPets(context: Context, petIds: Collection<String>) {
+        petIds.forEach { cancelForPet(context, it) }
+    }
+
+    fun clearAllLocalData(context: Context, petIds: Collection<String>) {
+        cancelAllForPets(context, petIds)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+    }
+
     fun cancelForPet(context: Context, petId: String) {
         if (petId.isBlank()) return
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
@@ -182,7 +191,11 @@ class PetReminderReceiver : BroadcastReceiver() {
  */
 class PetReminderBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
+            intent.action != Intent.ACTION_MY_PACKAGE_REPLACED
+        ) {
+            return
+        }
         val cachedPets = com.forpet.app.core.cache.OfflinePetCache.load(context).pets
         for (pet in cachedPets) {
             PetReminderHelper.scheduleForPet(context, pet)

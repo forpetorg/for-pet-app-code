@@ -243,6 +243,22 @@ class BookingRepository(
         BackendClient.call("sendBookingMessage", payload, functions = functions)
     }
 
+    suspend fun rescheduleBooking(bookingId: String, newSlotId: String): Result<Map<String, Any?>> = runCatching {
+        BackendClient.call(
+            "rescheduleBooking",
+            mapOf("bookingId" to bookingId, "newSlotId" to newSlotId),
+            functions = functions,
+        )
+    }
+
+    suspend fun exportAccountData(): Result<Map<String, Any?>> = runCatching {
+        BackendClient.call("exportAccountData", emptyMap(), functions = functions)
+    }
+
+    suspend fun redeemLoyaltyPoints(points: Int = 50): Result<Map<String, Any?>> = runCatching {
+        BackendClient.call("redeemLoyaltyPoints", mapOf("points" to points), functions = functions)
+    }
+
     private fun DocumentSnapshot.toBooking(): Booking? {
         if (!exists()) return null
         val svcMap = get("serviceSnapshot") as? Map<*, *>

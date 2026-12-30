@@ -59,8 +59,15 @@ jobs:
           node-version: "22"
           cache: "npm"
           cache-dependency-path: functions/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
       - run: npm ci
       - run: npm run build
+      - name: Run Cloud Functions tests against Firestore emulator
+        working-directory: .
+        run: npx --yes firebase-tools@14 emulators:exec --only firestore --project demo-forpet "npm --prefix functions test"
 
   rules:
     name: Test Firestore Rules

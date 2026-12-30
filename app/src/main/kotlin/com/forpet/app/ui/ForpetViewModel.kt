@@ -187,6 +187,7 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
     private var chatListenerJob: Job? = null
     private var customerNoteJob: Job? = null
     private var activeProviderRequestId: Long = 0L
+    private val busyCount = java.util.concurrent.atomic.AtomicInteger(0)
     private var ownerBookingStatusesSeen: Map<String, BookingStatus>? = null
     private var providerRequestIdsSeen: Set<String>? = null
     private var vaccineReminderSent: Boolean = false
@@ -993,6 +994,9 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
             }
+            val petIds = _state.value.pets.map { it.id }
+            com.forpet.app.core.reminders.PetReminderHelper.clearAllLocalData(getApplication(), petIds)
+            com.forpet.app.core.cache.OfflinePetCache.clear(getApplication())
             _state.update {
                 it.copy(
                     adminProviders = emptyList(),
@@ -1009,8 +1013,11 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteAccount(onDone: () -> Unit) {
         runBusy {
+            val petIds = _state.value.pets.map { it.id }
             authRepository.deleteAccount()
                 .onSuccess {
+                    com.forpet.app.core.reminders.PetReminderHelper.clearAllLocalData(getApplication(), petIds)
+                    com.forpet.app.core.cache.OfflinePetCache.clear(getApplication())
                     toast("Your account has been deleted.")
                     onDone()
                 }
@@ -1155,11 +1162,30 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun closeBookingChat() {
+        chatListenerJob?.cancel()
+        chatListenerJob = null
+        _state.update { it.copy(activeChatMessages = emptyList(), chatError = null) }
+    }
+
     fun sendBookingMessage(bookingId: String, text: String) {
-        if (_state.value.authUser == null) return
+        sendBookingMessageWithResult(bookingId, text) {}
+    }
+
+    fun sendBookingMessageWithResult(bookingId: String, text: String, onResult: (Boolean) -> Unit) {
+        if (_state.value.authUser == null) {
+            toast("Please sign in again to send messages.")
+            onResult(false)
+            return
+        }
+        val clientMessageId = java.util.UUID.randomUUID().toString()
         viewModelScope.launch {
-            bookingRepository.sendMessage(bookingId, text)
-                .onFailure { toast(it.localizedMessage ?: "Could not send message.") }
+            bookingRepository.sendMessage(bookingId, text, clientMessageId)
+                .onSuccess { onResult(true) }
+                .onFailure {
+                    toast(it.localizedMessage ?: "Could not send message.")
+                    onResult(false)
+                }
         }
     }
 
@@ -1468,11 +1494,20 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun runBusy(block: suspend () -> Unit) {
         viewModelScope.launch {
-            _state.update { it.copy(isBusy = true) }
+            if (busyCount.incrementAndGet() == 1) {
+                _state.update { it.copy(isBusy = true) }
+            }
             try {
                 block()
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                toast("Something went wrong. Please try again.")
             } finally {
-                _state.update { it.copy(isBusy = false) }
+                if (busyCount.decrementAndGet() <= 0) {
+                    busyCount.set(0)
+                    _state.update { it.copy(isBusy = false) }
+                }
             }
         }
     }
@@ -1537,7 +1572,7 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
         raw.contains("CONFIGURATION_NOT_FOUND", true) ->
             "Firebase Authentication isn't configured for this sign-in method yet. Enable it under Authentication → Sign-in method."
         raw.contains("28444", true) || raw.contains("Developer console", true) ->
-            "Google Sign-In SHA-1 mismatch or not yet propagated in Firebase Console. Verify SHA-1 98:DA:BB:20:... on com.forpet.app."
+            "Google Sign-In isn't configured properly for com.forpetcare.app. Please try again or use Email sign-in."
         raw.contains("NoCredentialException", true) || raw.contains("No credentials available", true) ->
             "No Google account found on this device. Add a Google account in device Settings or use Email sign-up."
         raw.contains("GetCredentialCancellationException", true) || raw.contains("cancelled", true) ->
@@ -1553,6 +1588,6 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
             "An account with this email already exists. Switch to Sign in."
         raw.contains("network", true) || raw.contains("Timed out", true) ->
             "Network timeout reaching Firebase. Check your internet connection or try switching between Wi-Fi and mobile data."
-        else -> raw
+        else -> "Authentication failed. Please try again."
     }
 }

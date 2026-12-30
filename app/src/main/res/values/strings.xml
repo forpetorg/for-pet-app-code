@@ -2,4 +2,20 @@
     <string name="app_name">forpet</string>
     <!-- Do NOT define default_web_client_id here: the Google Services plugin generates it
          automatically when app/google-services.json includes a Web OAuth client. -->
+
+    <!-- Navigation & common actions -->
+    <string name="nav_explore">Explore</string>
+    <string name="nav_bookings">Bookings</string>
+    <string name="nav_account">Account</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_send">Send</string>
+    <string name="action_close">Close</string>
+
+    <!-- Offline & error states -->
+    <string name="error_no_dialer">No dialer app available on this device.</string>
+    <string name="error_sign_in_required">Please sign in again to continue.</string>
+    <string name="error_generic">Something went wrong. Please try again.</string>
+    <string name="map_offline_banner">No internet connection. Download an Offline Map or tap Retry.</string>
+    <string name="map_timeout_banner">Map tiles are slow or timing out. Check connection/VPN or try Offline Map.</string>
 </resources>
