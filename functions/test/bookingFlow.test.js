@@ -103,6 +103,7 @@ test("full booking lifecycle: privacy reveal, auto-decline, role checks, slot re
     area: "Kukatpally",
     serviceType: "walking",
     startingPriceInr: 350,
+    approvalStatus: "approved",
     isActive: true,
     createdAt: now,
     updatedAt: now,
