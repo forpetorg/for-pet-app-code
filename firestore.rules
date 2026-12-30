@@ -232,8 +232,14 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
-    function isStaff() {
+    function isEmailVerified() {
       return isAuthenticated() &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isStaff() {
+      return isEmailVerified() &&
              (('staff' in request.auth.token && request.auth.token.staff == true) ||
               ('admin' in request.auth.token && request.auth.token.admin == true));
     }
@@ -951,6 +957,7 @@ service cloud.firestore {
                      (resource.data.approvalStatus == 'approved' &&
                       resource.data.isActive == true);
       allow create: if isOwner(providerId) &&
+                       isEmailVerified() &&
                        !isExampleProviderId(providerId) &&
                        isValidProvider(request.resource.data, providerId) &&
                        request.resource.data.approvalStatus == 'pending' &&
@@ -985,6 +992,7 @@ service cloud.firestore {
       match /private/verification {
         allow read: if isOwner(providerId) || isStaff();
         allow create: if isOwner(providerId) &&
+                         isEmailVerified() &&
                          !isExampleProviderId(providerId) &&
                          isValidProviderVerification(request.resource.data, providerId) &&
                          !('reviewedByUid' in request.resource.data) &&
@@ -1007,6 +1015,7 @@ service cloud.firestore {
       match /verificationProofs/{proofId} {
         allow read: if isOwner(providerId) || isStaff();
         allow create: if isOwner(providerId) &&
+                         isEmailVerified() &&
                          !isExampleProviderId(providerId) &&
                          isValidVerificationProofCreate(request.resource.data) &&
                          canCreateVerificationProof(providerId);

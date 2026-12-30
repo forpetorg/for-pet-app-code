@@ -141,7 +141,11 @@ function requireNonEmptyString(value: unknown, fieldName: string): string {
 
 
 function isStaffToken(token: Record<string, unknown> | undefined): boolean {
-  return Boolean(token && (token.staff === true || token.admin === true));
+  return Boolean(
+    token &&
+      token.email_verified === true &&
+      (token.staff === true || token.admin === true),
+  );
 }
 
 async function sendPushToUser(
@@ -1656,6 +1660,15 @@ export const adminReviewProvider = onCall(async (request) => {
   const decision = request.data?.decision;
   if (decision !== "approved" && decision !== "rejected") {
     throw new HttpsError("invalid-argument", "Decision must be either 'approved' or 'rejected'.");
+  }
+  if (decision === "approved") {
+    const providerAuthUser = await getAuth().getUser(providerUid).catch(() => null);
+    if (!providerAuthUser?.emailVerified) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Cannot approve a provider listing until the provider's email is verified.",
+      );
+    }
   }
   const cleanReason =
     typeof request.data?.reason === "string" ? request.data.reason.trim().slice(0, 240) : "";

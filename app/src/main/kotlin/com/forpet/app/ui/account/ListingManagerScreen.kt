@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -45,6 +46,8 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -171,6 +174,10 @@ fun ListingManagerScreen(
         vm?.consumePendingBookingId()
     }
 
+    val listing = state.myListing
+    val showAddServiceFab = listing != null && tabIndex in 0..1
+
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -178,7 +185,6 @@ fun ListingManagerScreen(
     ) {
         ForpetTopBar(title = "Manage listing", onBack = onBack)
 
-        val listing = state.myListing
         val todayKey = remember { LocalDate.now(Formatters.HYDERABAD_ZONE).toString() }
         val todayVisits = state.providerRequests
             .filter { it.status == BookingStatus.CONFIRMED && it.providerSnapshot.slotDateKey == todayKey }
@@ -232,16 +238,32 @@ fun ListingManagerScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        ForpetSecondaryButton(
-                            text = "+ Open Time",
-                            onClick = { tabIndex = 2 },
-                            modifier = Modifier.weight(1f),
-                        )
-                        ForpetPrimaryButton(
-                            text = if (waitingRequestsCount > 0) "Requests ($waitingRequestsCount)" else "View Requests",
-                            onClick = { tabIndex = 3 },
-                            modifier = Modifier.weight(1f),
-                        )
+                        if (listing.approvalStatus == ProviderApprovalStatus.REJECTED) {
+                            ForpetPrimaryButton(
+                                text = "Edit & resubmit",
+                                onClick = { tabIndex = 0 },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ForpetSecondaryButton(
+                                text = "+ Service",
+                                onClick = {
+                                    editingService = ServiceItem()
+                                    showServiceSheet = true
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            ForpetSecondaryButton(
+                                text = "+ Open Time",
+                                onClick = { tabIndex = 2 },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ForpetPrimaryButton(
+                                text = if (waitingRequestsCount > 0) "Requests ($waitingRequestsCount)" else "View Requests",
+                                onClick = { tabIndex = 3 },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
             }
@@ -319,7 +341,12 @@ fun ListingManagerScreen(
         } else {
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 12.dp,
+                bottom = if (showAddServiceFab) 88.dp else 12.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (tabIndex in 0..2 && state.myListingError != null) {
@@ -1009,6 +1036,33 @@ fun ListingManagerScreen(
                 })
             }
         }
+        }
+
+        if (showAddServiceFab) {
+            FloatingActionButton(
+                onClick = {
+                    editingService = ServiceItem()
+                    showServiceSheet = true
+                },
+                shape = CircleShape,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                elevation = FloatingActionButtonDefaults.elevation(
+                    defaultElevation = 6.dp,
+                    pressedElevation = 10.dp,
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = 20.dp)
+                    .size(58.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Add,
+                    contentDescription = "Create new service",
+                    modifier = Modifier.size(28.dp),
+                )
+            }
+        }
     }
 
     // Chat Sheet
@@ -1232,6 +1286,12 @@ private fun ApprovalStatusCard(
                     if (approvalStatus == ProviderApprovalStatus.PENDING) {
                         Text(
                             text = "Our team is reviewing your verification details. You can still prepare services & open times.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else if (approvalStatus == ProviderApprovalStatus.REJECTED) {
+                        Text(
+                            text = "Your previous details are pre-filled below — just update what needs fixing and tap Resend request.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

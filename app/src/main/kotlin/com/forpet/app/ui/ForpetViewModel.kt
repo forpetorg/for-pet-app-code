@@ -352,17 +352,7 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
             com.forpet.app.core.notifications.ForpetMessagingService.syncCurrentToken(uid)
         }
         viewModelScope.launch {
-            val isAdmin = runCatching {
-                val user = com.forpet.app.data.firebase.FirebaseClient.auth.currentUser
-                // Force-refresh once on sign-in/session resume so newly granted admin/staff claims
-                // appear immediately without requiring a manual sign-out/sign-in cycle.
-                val tokenResult = runCatching { user?.getIdToken(true)?.await() }
-                    .getOrElse { user?.getIdToken(false)?.await() }
-                val claims = tokenResult?.claims ?: emptyMap()
-                claims["admin"] == true || claims["staff"] == true
-            }.getOrDefault(false)
-            _state.update { it.copy(isAdminOrStaff = isAdmin) }
-            if (isAdmin) loadAdminProviders()
+            refreshAdminClaims()
         }
         userListenersJob?.cancel()
         userListenersJob = viewModelScope.launch {
@@ -1077,6 +1067,11 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
         onSuccess: () -> Unit = {},
     ) {
         val uid = _state.value.authUser?.uid ?: return
+        if (!_state.value.isEmailVerified) {
+            _state.update { it.copy(showVerifyEmailPrompt = true) }
+            toast("Verify your email before creating a provider listing.")
+            return
+        }
         runBusy {
             // Upload new document proofs BEFORE locking the listing as pending.
             for ((label, dataUrl) in pendingProofs) {
@@ -1380,12 +1375,28 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    private suspend fun refreshAdminClaims() {
+        val isAdmin = runCatching {
+            val user = com.forpet.app.data.firebase.FirebaseClient.auth.currentUser
+            // Force-refresh once on sign-in/session resume/verification so newly granted admin/staff
+            // claims appear immediately without requiring a manual sign-out/sign-in cycle.
+            val tokenResult = runCatching { user?.getIdToken(true)?.await() }
+                .getOrElse { user?.getIdToken(false)?.await() }
+            val claims = tokenResult?.claims ?: emptyMap()
+            val emailVerified = user?.isEmailVerified == true && claims["email_verified"] == true
+            emailVerified && (claims["admin"] == true || claims["staff"] == true)
+        }.getOrDefault(false)
+        _state.update { it.copy(isAdminOrStaff = isAdmin) }
+        if (isAdmin) loadAdminProviders()
+    }
+
     fun refreshEmailVerification() {
         runBusy {
             authRepository.refreshEmailVerification()
                 .onSuccess { verified ->
                     _state.update { it.copy(isEmailVerified = verified, showVerifyEmailPrompt = if (verified) false else it.showVerifyEmailPrompt) }
                     if (verified) {
+                        refreshAdminClaims()
                         toast("Email verified! You're all set.")
                     } else {
                         toast("Still not verified yet. Open the link in your email, then tap again.")
