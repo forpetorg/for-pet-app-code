@@ -4,6 +4,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -905,6 +906,7 @@ fun SegmentedPillToggle(
     modifier: Modifier = Modifier,
 ) {
     val semantic = LocalForpetColors.current
+    val haptic = LocalHapticFeedback.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -914,15 +916,27 @@ fun SegmentedPillToggle(
     ) {
         items.forEachIndexed { index, label ->
             val active = index == selectedIndex
+            val bgColor by animateColorAsState(
+                targetValue = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
+                animationSpec = tween(durationMillis = 200),
+                label = "pill_bg",
+            )
+            val fgColor by animateColorAsState(
+                targetValue = if (active) MaterialTheme.colorScheme.onPrimary
+                else MaterialTheme.colorScheme.onSurfaceVariant,
+                animationSpec = tween(durationMillis = 200),
+                label = "pill_fg",
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 42.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(
-                        if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
-                    )
-                    .clickable { onSelect(index) }
+                    .background(bgColor)
+                    .clickable {
+                        if (!active) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(index)
+                    }
                     .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -933,8 +947,7 @@ fun SegmentedPillToggle(
                     } else {
                         MaterialTheme.typography.labelLarge
                     },
-                    color = if (active) MaterialTheme.colorScheme.onPrimary
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = fgColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

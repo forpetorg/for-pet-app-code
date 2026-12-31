@@ -727,31 +727,33 @@ fun ExploreScreen(
                             } else if (filtered.isEmpty()) {
                                 item {
                                     val hasActiveFilters = state.searchQuery.isNotBlank() || state.selectedServiceFilter != null
+                                    val noSavedAtAll = savedOnly && state.savedProviderIds.isEmpty()
                                     val emptyTitle = when {
-                                        savedOnly -> "No saved providers yet"
+                                        noSavedAtAll -> "No saved providers yet"
+                                        savedOnly && hasActiveFilters -> "No saved providers match this filter"
                                         state.searchQuery.isNotBlank() ->
                                             "No providers in \"${state.searchQuery.trim()}\" yet"
                                         !hasActiveFilters -> "No providers in your area yet"
                                         else -> "No providers match this filter"
                                     }
-                                    val emptyMessage = if (savedOnly) {
-                                        "Tap the heart on a provider to save it here."
-                                    } else {
-                                        "Try another area or filter."
+                                    val emptyMessage = when {
+                                        noSavedAtAll -> "Tap the heart on a provider to save it here."
+                                        savedOnly && hasActiveFilters -> "Clear your search or filter to see saved providers."
+                                        else -> "Try another area or filter."
                                     }
                                     ForpetEmptyState(
-                                        icon = if (savedOnly) Icons.Outlined.LocationOn else Icons.Outlined.Search,
+                                        icon = if (noSavedAtAll) Icons.Outlined.LocationOn else Icons.Outlined.Search,
                                         title = emptyTitle,
-                                        showPuppy = savedOnly || searchFocused,
+                                        showPuppy = noSavedAtAll || searchFocused,
                                         message = emptyMessage,
-                                        tintIndex = if (savedOnly) 4 else 1,
+                                        tintIndex = if (noSavedAtAll) 4 else 1,
                                         actionLabel = when {
-                                            savedOnly -> null
+                                            noSavedAtAll -> null
                                             hasActiveFilters -> "Clear filters"
                                             else -> "Refresh"
                                         },
                                         onAction = when {
-                                            savedOnly -> null
+                                            noSavedAtAll -> null
                                             hasActiveFilters -> {
                                                 {
                                                     onSearchChange("")

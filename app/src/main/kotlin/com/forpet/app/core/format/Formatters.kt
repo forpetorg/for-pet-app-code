@@ -192,7 +192,7 @@ object Formatters {
         if (booking.status != BookingStatus.CONFIRMED) return false
         if (booking.ownerPhoneHidden) return false
         val expiresAt = booking.ownerPhoneExpiresAtMillis
-        if (expiresAt != null && expiresAt <= nowMillis) return false
+        if (expiresAt == null || expiresAt <= nowMillis) return false
         return true
     }
 

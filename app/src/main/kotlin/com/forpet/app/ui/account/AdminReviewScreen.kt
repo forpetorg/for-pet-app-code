@@ -435,7 +435,13 @@ fun AdminReviewScreen(
                                         ForpetPrimaryButton(
                                             text = if (isTicketBusy) "Updating..." else "Resolve",
                                             enabled = !isTicketBusy,
-                                            onClick = { updateTicketStatus(ticket.id, "resolved", "Reviewed by admin") },
+                                            onClick = {
+                                                updateTicketStatus(
+                                                    ticket.id,
+                                                    "resolved",
+                                                    ticket.adminNote.ifBlank { "Reviewed by admin" },
+                                                )
+                                            },
                                             modifier = Modifier.weight(1f),
                                         )
                                     }

@@ -4,6 +4,13 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -822,10 +829,20 @@ fun ListingManagerScreen(
                                             verticalArrangement = Arrangement.spacedBy(6.dp),
                                         ) {
                                             checklistItems.forEach { (label, done) ->
+                                                val pillFg by animateColorAsState(
+                                                    targetValue = if (done) semantic.confirmedFg else semantic.waitingFg,
+                                                    animationSpec = tween(220),
+                                                    label = "checklist_fg_$label",
+                                                )
+                                                val pillBg by animateColorAsState(
+                                                    targetValue = if (done) semantic.confirmedBg else semantic.waitingBg,
+                                                    animationSpec = tween(220),
+                                                    label = "checklist_bg_$label",
+                                                )
                                                 StatusPill(
                                                     text = if (done) "✓ $label" else "• $label",
-                                                    fg = if (done) semantic.confirmedFg else semantic.waitingFg,
-                                                    bg = if (done) semantic.confirmedBg else semantic.waitingBg,
+                                                    fg = pillFg,
+                                                    bg = pillBg,
                                                 )
                                             }
                                         }
@@ -1125,7 +1142,14 @@ fun ListingManagerScreen(
         }
         }
 
-        if (showAddServiceFab) {
+        AnimatedVisibility(
+            visible = showAddServiceFab,
+            enter = scaleIn(tween(200)) + fadeIn(tween(180)),
+            exit = scaleOut(tween(150)) + fadeOut(tween(130)),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 20.dp, bottom = 20.dp),
+        ) {
             FloatingActionButton(
                 onClick = {
                     editingService = ServiceItem()
@@ -1138,10 +1162,7 @@ fun ListingManagerScreen(
                     defaultElevation = 6.dp,
                     pressedElevation = 10.dp,
                 ),
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = 20.dp)
-                    .size(58.dp),
+                modifier = Modifier.size(58.dp),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Add,

@@ -612,7 +612,7 @@ class ProviderRepository(
             reviewCount = (getLong("reviewCount") ?: 0L).toInt(),
             cancellationPolicy = getString("cancellationPolicy").orEmpty(),
             preVisitChecklist = getString("preVisitChecklist").orEmpty(),
-            isActive = getBoolean("isActive") ?: true,
+            isActive = getBoolean("isActive") ?: false,
             isFeatured = getBoolean("isFeatured") ?: false,
             isExample = false,
             photoDataUrl = getString("photoDataUrl").orEmpty(),

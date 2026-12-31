@@ -590,7 +590,12 @@ fun ProviderDetailScreen(
                             ) {
                                 AnimatedVisibility(
                                     visible = true,
-                                    enter = scaleIn(tween(260)) + fadeIn(),
+                                    enter = scaleIn(
+                                        animationSpec = androidx.compose.animation.core.spring(
+                                            dampingRatio = 0.55f,
+                                            stiffness = 380f,
+                                        ),
+                                    ) + fadeIn(tween(220)),
                                 ) {
                                     Box(
                                         modifier = Modifier

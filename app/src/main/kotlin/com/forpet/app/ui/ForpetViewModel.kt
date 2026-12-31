@@ -567,10 +567,16 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
             launch {
                 val guestIds = themeRepository.guestSavedProviderIds.first()
                 if (guestIds.isNotEmpty()) {
+                    var allCopied = true
                     for (providerId in guestIds) {
-                        providerRepository.toggleSavedProvider(uid, providerId, false)
+                        val res = providerRepository.toggleSavedProvider(uid, providerId, false)
+                        if (res.isFailure) {
+                            allCopied = false
+                        }
                     }
-                    themeRepository.clearGuestSavedProviders()
+                    if (allCopied) {
+                        themeRepository.clearGuestSavedProviders()
+                    }
                 }
             }
             launch {
@@ -1021,7 +1027,8 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
 
     fun deleteAccount(onDone: () -> Unit) {
         runBusy {
-            val petIds = _state.value.pets.map { it.id }
+            val cachedPetIds = com.forpet.app.core.cache.OfflinePetCache.load(getApplication()).pets.map { it.id }
+            val petIds = (_state.value.pets.map { it.id } + cachedPetIds).distinct()
             authRepository.deleteAccount()
                 .onSuccess {
                     com.forpet.app.core.reminders.PetReminderHelper.clearAllLocalData(getApplication(), petIds)
@@ -1388,18 +1395,22 @@ class ForpetViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun refreshAdminClaims() {
-        val isAdmin = runCatching {
+        val result = runCatching {
             val user = com.forpet.app.data.firebase.FirebaseClient.auth.currentUser
             // Force-refresh once on sign-in/session resume/verification so newly granted admin/staff
             // claims appear immediately without requiring a manual sign-out/sign-in cycle.
             val tokenResult = runCatching { user?.getIdToken(true)?.await() }
                 .getOrElse { user?.getIdToken(false)?.await() }
-            val claims = tokenResult?.claims ?: emptyMap()
+                ?: error("Could not read auth token.")
+            val claims = tokenResult.claims
             val emailVerified = user?.isEmailVerified == true && claims["email_verified"] == true
             emailVerified && (claims["admin"] == true || claims["staff"] == true)
-        }.getOrDefault(false)
-        _state.update { it.copy(isAdminOrStaff = isAdmin) }
-        if (isAdmin) loadAdminProviders()
+        }
+        result.onSuccess { isAdmin ->
+            _state.update { it.copy(isAdminOrStaff = isAdmin) }
+            if (isAdmin) loadAdminProviders()
+        }
+        // Keep previous isAdminOrStaff on transient network/token errors instead of hiding Admin tools.
     }
 
     fun refreshEmailVerification() {

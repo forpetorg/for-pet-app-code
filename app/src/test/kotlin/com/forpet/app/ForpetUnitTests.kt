@@ -227,7 +227,7 @@ class ForpetUnitTests {
                 now,
             ),
         )
-        assertTrue(
+        assertFalse(
             Formatters.isBookingPhoneVisible(
                 Booking(status = BookingStatus.CONFIRMED, ownerPhoneExpiresAtMillis = null),
                 now,
