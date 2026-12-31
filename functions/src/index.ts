@@ -1106,6 +1106,18 @@ export const sendBookingMessage = onCall(async (request) => {
         "Only booking participants can send messages.",
       );
     }
+    if (existingMsgSnap && existingMsgSnap.exists) {
+      const prevSender = existingMsgSnap.get("senderUid");
+      const prevText = existingMsgSnap.get("text");
+      if (prevSender === uid && prevText === text) {
+        duplicate = true;
+        return;
+      }
+      throw new HttpsError(
+        "already-exists",
+        "A message with this ID was already sent with different content.",
+      );
+    }
     if (booking.ownerDeleted === true || booking.providerDeleted === true) {
       throw new HttpsError(
         "failed-precondition",
@@ -1117,11 +1129,6 @@ export const sendBookingMessage = onCall(async (request) => {
         "failed-precondition",
         "Chat is closed for declined or cancelled bookings.",
       );
-    }
-
-    if (existingMsgSnap && existingMsgSnap.exists) {
-      duplicate = true;
-      return;
     }
 
     const userDocName =
@@ -1603,6 +1610,7 @@ export const deleteAccount = onCall(async (request) => {
     deleteCollectionDocs(userRef.collection("pets")),
     deleteCollectionDocs(userRef.collection("savedProviders")),
     deleteCollectionDocs(userRef.collection("fcmTokens")),
+    deleteCollectionDocs(userRef.collection("vouchers")),
     deleteCollectionDocs(providerRef.collection("services")),
     deleteCollectionDocs(providerRef.collection("openTimes")),
     deleteCollectionDocs(providerRef.collection("reviews")),
@@ -1717,8 +1725,8 @@ export const adminReviewProvider = onCall(async (request) => {
 
     const slotRefById = new Map<string, FirebaseFirestore.DocumentReference>();
     for (const cDoc of futureConfirmedDocs) {
-      const slotIds = Array.isArray(cDoc.get("bookedSlotIds"))
-        ? (cDoc.get("bookedSlotIds") as string[])
+      const slotIds = Array.isArray(cDoc.get("blockedSlotIds"))
+        ? (cDoc.get("blockedSlotIds") as string[])
         : [];
       const primarySlotId = cDoc.get("slotId");
       for (const sid of [...slotIds, ...(typeof primarySlotId === "string" ? [primarySlotId] : [])]) {
@@ -1865,53 +1873,112 @@ export const rescheduleBooking = onCall(async (request) => {
         ? [booking.slotId]
         : [];
     const oldSlotRefs = oldSlotIds.map((id) => providerRef.collection("openTimes").doc(id));
+    const contactRef = bookingRef.collection("private").doc("contact");
     const confirmedQuery = db
       .collection("bookings")
       .where("providerUid", "==", booking.providerUid)
       .where("status", "==", "confirmed");
+    const allOpenTimesQuery = providerRef.collection("openTimes");
 
-    const [newSlotSnap, confirmedSnap, ...oldSlotSnaps] = await Promise.all([
-      tx.get(newSlotRef),
-      tx.get(confirmedQuery),
-      ...oldSlotRefs.map((r) => tx.get(r)),
-    ]);
+    const [providerSnap, newSlotSnap, confirmedSnap, allOpenTimesSnap, contactSnap, ...oldSlotSnaps] =
+      await Promise.all([
+        tx.get(providerRef),
+        tx.get(newSlotRef),
+        tx.get(confirmedQuery),
+        booking.status === "confirmed" ? tx.get(allOpenTimesQuery) : Promise.resolve(null),
+        booking.status === "confirmed" ? tx.get(contactRef) : Promise.resolve(null),
+        ...oldSlotRefs.map((r) => tx.get(r)),
+      ]);
 
-    if (!newSlotSnap.exists || newSlotSnap.get("status") !== "open") {
+    if (!providerSnap.exists || providerSnap.get("approvalStatus") !== "approved" || providerSnap.get("isActive") !== true) {
+      throw new HttpsError(
+        "failed-precondition",
+        "This provider is currently unavailable for rescheduling.",
+      );
+    }
+    const oldRefSet = new Set(oldSlotRefs.map((r) => r.id));
+    const newSlotStatus = newSlotSnap.exists ? newSlotSnap.get("status") : null;
+    const heldBySelf = booking.status === "confirmed" && oldRefSet.has(newSlotId) && newSlotStatus === "booked";
+    if (!newSlotSnap.exists || (newSlotStatus !== "open" && !heldBySelf)) {
       throw new HttpsError("failed-precondition", "The selected new slot is not available.");
     }
+    const currentNowMs = Date.now();
+    const currentStartMs = toMillis(booking.providerSnapshot?.slotStartAt);
+    if (booking.status === "confirmed" && currentStartMs !== null && currentStartMs <= currentNowMs) {
+      throw new HttpsError(
+        "failed-precondition",
+        "An already-started confirmed booking cannot be rescheduled.",
+      );
+    }
     const newStartMs = toMillis(newSlotSnap.get("startAt"));
-    if (newStartMs === null || newStartMs <= Date.now()) {
+    if (newStartMs === null || newStartMs <= currentNowMs) {
       throw new HttpsError("failed-precondition", "The new slot must be in the future.");
     }
 
+    const rawDuration = booking.serviceSnapshot?.durationMinutes;
     const durationMinutes =
-      typeof booking.serviceSnapshot?.durationMinutes === "number"
-        ? booking.serviceSnapshot.durationMinutes
+      typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration >= 1 && rawDuration <= MAX_DURATION_MINUTES
+        ? rawDuration
         : DEFAULT_DURATION_MINUTES;
     const newEndMs = newStartMs + durationMinutes * 60_000;
     const now = FieldValue.serverTimestamp();
     const otherConfirmed = confirmedSnap.docs.map((d) => ({ id: d.id, data: d.data() }));
 
+    for (const other of otherConfirmed) {
+      if (other.id === bookingId) continue;
+      const otherInterval = resolveBookingIntervalMs(other.data);
+      if (
+        otherInterval &&
+        intervalsOverlap(newStartMs, newEndMs, otherInterval.startMs, otherInterval.endMs)
+      ) {
+        throw new HttpsError(
+          "failed-precondition",
+          "This time overlaps another confirmed booking.",
+        );
+      }
+    }
+
+    const newBlockedSlotIds: string[] = [];
     if (booking.status === "confirmed") {
       for (const oldSnap of oldSlotSnaps) {
         if (!oldSnap.exists || oldSnap.get("status") !== "booked") continue;
         const oldStartMs = toMillis(oldSnap.get("startAt"));
         if (
           oldStartMs !== null &&
+          oldStartMs > currentNowMs &&
           !isSlotCoveredByOtherConfirmedBooking(oldSnap.id, oldStartMs, otherConfirmed, bookingId)
         ) {
           tx.update(oldSnap.ref, { status: "open", updatedAt: now });
         }
       }
+      newBlockedSlotIds.push(newSlotId);
       tx.update(newSlotRef, { status: "booked", updatedAt: now });
+      if (allOpenTimesSnap) {
+        for (const slotDoc of allOpenTimesSnap.docs) {
+          if (slotDoc.id === newSlotId) continue;
+          const sMs = toMillis(slotDoc.get("startAt"));
+          if (sMs === null || sMs < newStartMs || sMs >= newEndMs) continue;
+          const status = slotDoc.get("status");
+          if (status === "open" || oldRefSet.has(slotDoc.id)) {
+            tx.update(slotDoc.ref, { status: "booked", updatedAt: now });
+            newBlockedSlotIds.push(slotDoc.id);
+          }
+        }
+      }
+      if (contactSnap?.exists) {
+        tx.update(contactRef, {
+          expiresAt: Timestamp.fromMillis(newEndMs + PHONE_GRACE_MS),
+          updatedAt: now,
+        });
+      }
     }
 
     newDateKey = String(newSlotSnap.get("dateKey") ?? "");
     newTimeLabel = String(newSlotSnap.get("timeLabel") ?? "");
     const prevProviderSnap = (booking.providerSnapshot as Record<string, unknown> | undefined) ?? {};
-    tx.update(bookingRef, {
+    const bookingUpdate: Record<string, unknown> = {
       slotId: newSlotId,
-      blockedSlotIds: booking.status === "confirmed" ? [newSlotId] : [],
+      blockedSlotIds: newBlockedSlotIds,
       providerSnapshot: {
         ...prevProviderSnap,
         slotDateKey: newDateKey,
@@ -1922,7 +1989,11 @@ export const rescheduleBooking = onCall(async (request) => {
       rescheduledBy: isOwner ? "owner" : "provider",
       rescheduledAt: now,
       updatedAt: now,
-    });
+    };
+    if (booking.status === "confirmed") {
+      bookingUpdate.ownerPhoneExpiresAt = Timestamp.fromMillis(newEndMs + PHONE_GRACE_MS);
+    }
+    tx.update(bookingRef, bookingUpdate);
     notifyUid = isOwner ? booking.providerUid : booking.ownerUid;
   });
 
