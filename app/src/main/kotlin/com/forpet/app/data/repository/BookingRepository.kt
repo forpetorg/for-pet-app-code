@@ -265,8 +265,15 @@ class BookingRepository(
         BackendClient.call("exportAccountData", emptyMap(), functions = functions)
     }
 
-    suspend fun redeemLoyaltyPoints(points: Int = 50): Result<Map<String, Any?>> = runCatching {
-        BackendClient.call("redeemLoyaltyPoints", mapOf("points" to points), functions = functions)
+    suspend fun redeemLoyaltyPoints(
+        points: Int = 50,
+        idempotencyKey: String = java.util.UUID.randomUUID().toString(),
+    ): Result<Map<String, Any?>> = runCatching {
+        BackendClient.call(
+            "redeemLoyaltyPoints",
+            mapOf("points" to points, "idempotencyKey" to idempotencyKey),
+            functions = functions,
+        )
     }
 
     private fun DocumentSnapshot.toBooking(): Booking? {

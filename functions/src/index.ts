@@ -1680,6 +1680,7 @@ export const adminReviewProvider = onCall(async (request) => {
   }
   const cleanReason =
     typeof request.data?.reason === "string" ? request.data.reason.trim().slice(0, 240) : "";
+  const allowDuplicate = request.data?.allowDuplicate === true;
   const rejectionReason =
     decision === "approved"
       ? ""
@@ -1687,6 +1688,7 @@ export const adminReviewProvider = onCall(async (request) => {
 
   const providerRef = db.collection("providers").doc(providerUid);
   const verificationRef = providerRef.collection("private").doc("verification");
+  const userRef = db.collection("users").doc(providerUid);
   const declinedWaitingNotifications: Array<{ uid: string; bookingId: string }> = [];
   const cancelledConfirmedNotifications: Array<{ uid: string; bookingId: string }> = [];
 
@@ -1701,12 +1703,20 @@ export const adminReviewProvider = onCall(async (request) => {
       .collection("bookings")
       .where("providerUid", "==", providerUid)
       .where("status", "==", "confirmed");
-    const [providerSnap, verificationSnap, waitingSnap, confirmedSnap] = await Promise.all([
-      tx.get(providerRef),
-      tx.get(verificationRef),
-      decision === "rejected" ? tx.get(waitingQuery) : Promise.resolve(null),
-      decision === "rejected" ? tx.get(confirmedQuery) : Promise.resolve(null),
-    ]);
+    const approvedProvidersQuery = db
+      .collection("providers")
+      .where("approvalStatus", "==", "approved");
+    const [providerSnap, verificationSnap, userSnap, waitingSnap, confirmedSnap, approvedSnap] =
+      await Promise.all([
+        tx.get(providerRef),
+        tx.get(verificationRef),
+        decision === "approved" && !allowDuplicate ? tx.get(userRef) : Promise.resolve(null),
+        decision === "rejected" ? tx.get(waitingQuery) : Promise.resolve(null),
+        decision === "rejected" ? tx.get(confirmedQuery) : Promise.resolve(null),
+        decision === "approved" && !allowDuplicate
+          ? tx.get(approvedProvidersQuery)
+          : Promise.resolve(null),
+      ]);
     if (!providerSnap.exists) {
       throw new HttpsError("not-found", "Provider listing not found.");
     }
@@ -1715,6 +1725,61 @@ export const adminReviewProvider = onCall(async (request) => {
         "failed-precondition",
         "Cannot approve a provider listing without verification details.",
       );
+    }
+
+    if (decision === "approved" && !allowDuplicate && approvedSnap && !approvedSnap.empty) {
+      const normalizePhoneKey = (raw: unknown): string => {
+        if (typeof raw !== "string") return "";
+        const digits = raw.replace(/\D/g, "");
+        if (digits.length < 7) return "";
+        if (digits.length === 10 && !raw.trim().startsWith("+")) return `91${digits}`;
+        return digits;
+      };
+      const normalizeEmailKey = (raw: unknown): string => {
+        if (typeof raw !== "string") return "";
+        const clean = raw.trim().toLowerCase();
+        return clean.includes("@") ? clean : "";
+      };
+      const candidatePhoneKey = normalizePhoneKey(verificationSnap.get("businessPhone"));
+      const candidateEmailKey = normalizeEmailKey(userSnap?.get("email"));
+      const others = approvedSnap.docs.filter((d) => d.id !== providerUid);
+      if (others.length > 0 && (candidatePhoneKey || candidateEmailKey)) {
+        const otherReads = await Promise.all(
+          others.map(async (otherDoc) => {
+            const [otherVer, otherUser] = await Promise.all([
+              candidatePhoneKey
+                ? tx.get(otherDoc.ref.collection("private").doc("verification"))
+                : Promise.resolve(null),
+              candidateEmailKey
+                ? tx.get(db.collection("users").doc(otherDoc.id))
+                : Promise.resolve(null),
+            ]);
+            return { otherVer, otherUser };
+          }),
+        );
+        for (const { otherVer, otherUser } of otherReads) {
+          if (
+            candidatePhoneKey &&
+            otherVer?.exists &&
+            normalizePhoneKey(otherVer.get("businessPhone")) === candidatePhoneKey
+          ) {
+            throw new HttpsError(
+              "already-exists",
+              "Another approved provider is already using this business phone number.",
+            );
+          }
+          if (
+            candidateEmailKey &&
+            otherUser?.exists &&
+            normalizeEmailKey(otherUser.get("email")) === candidateEmailKey
+          ) {
+            throw new HttpsError(
+              "already-exists",
+              "Another approved provider is already using this account email.",
+            );
+          }
+        }
+      }
     }
 
     const currentMs = Date.now();
@@ -2016,10 +2081,11 @@ export const rescheduleBooking = onCall(async (request) => {
 export const exportAccountData = onCall(async (request) => {
   const uid = requireAuthUid(request);
   const userRef = db.collection("users").doc(uid);
-  const [userSnap, petsSnap, ownerBookingsSnap, providerBookingsSnap, lostSnap, adoptSnap, ticketsSnap] =
+  const [userSnap, petsSnap, vouchersSnap, ownerBookingsSnap, providerBookingsSnap, lostSnap, adoptSnap, ticketsSnap] =
     await Promise.all([
       userRef.get(),
       userRef.collection("pets").get(),
+      userRef.collection("vouchers").get(),
       db.collection("bookings").where("ownerUid", "==", uid).get(),
       db.collection("bookings").where("providerUid", "==", uid).get(),
       db.collection("lostPets").where("reporterUid", "==", uid).get(),
@@ -2040,6 +2106,7 @@ export const exportAccountData = onCall(async (request) => {
     uid,
     profile: userSnap.exists ? stripPhoto(userSnap.data() as Record<string, unknown>) : null,
     pets: petsSnap.docs.map((d) => ({ id: d.id, ...stripPhoto(d.data() as Record<string, unknown>) })),
+    vouchers: vouchersSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
     ownerBookings: ownerBookingsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
     providerBookings: providerBookingsSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
     lostPets: lostSnap.docs.map((d) => ({ id: d.id, ...stripPhoto(d.data() as Record<string, unknown>) })),
@@ -2054,23 +2121,51 @@ export const exportAccountData = onCall(async (request) => {
  */
 export const redeemLoyaltyPoints = onCall(async (request) => {
   const uid = requireAuthUid(request);
-  const rawPoints = typeof request.data?.points === "number" ? Math.round(request.data.points) : 50;
-  if (rawPoints < 50 || rawPoints % 50 !== 0) {
-    throw new HttpsError("invalid-argument", "Points must be a multiple of 50 (minimum 50).");
+  const pointsInput = request.data?.points === undefined ? 50 : request.data.points;
+  if (
+    typeof pointsInput !== "number" ||
+    !Number.isInteger(pointsInput) ||
+    pointsInput < 50 ||
+    pointsInput % 50 !== 0
+  ) {
+    throw new HttpsError(
+      "invalid-argument",
+      "Points must be an integer multiple of 50 (minimum 50).",
+    );
   }
+  const rawPoints = pointsInput;
   const discountInr = rawPoints;
+  const rawIdempotencyKey =
+    typeof request.data?.idempotencyKey === "string"
+      ? request.data.idempotencyKey.trim().replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64)
+      : "";
   const userRef = db.collection("users").doc(uid);
-  const voucherRef = userRef.collection("vouchers").doc();
-  const code = `FP-${voucherRef.id.slice(0, 6).toUpperCase()}`;
+  const voucherRef = rawIdempotencyKey
+    ? userRef.collection("vouchers").doc(`idem_${rawIdempotencyKey}`)
+    : userRef.collection("vouchers").doc();
+  const code = `FP-${voucherRef.id.slice(-6).toUpperCase()}`;
 
   let remainingPoints = 0;
+  let resolvedCode = code;
+  let resolvedPointsSpent = rawPoints;
+  let resolvedDiscountInr = discountInr;
   await db.runTransaction(async (tx) => {
-    const userSnap = await tx.get(userRef);
+    const [userSnap, existingVoucher] = await Promise.all([
+      tx.get(userRef),
+      rawIdempotencyKey ? tx.get(voucherRef) : Promise.resolve(null),
+    ]);
     if (!userSnap.exists) {
       throw new HttpsError("not-found", "User profile not found.");
     }
     const currentPoints =
       typeof userSnap.get("loyaltyPoints") === "number" ? userSnap.get("loyaltyPoints") : 0;
+    if (existingVoucher?.exists) {
+      resolvedCode = String(existingVoucher.get("code") ?? code);
+      resolvedPointsSpent = Number(existingVoucher.get("pointsSpent") ?? rawPoints);
+      resolvedDiscountInr = Number(existingVoucher.get("discountInr") ?? discountInr);
+      remainingPoints = currentPoints;
+      return;
+    }
     if (currentPoints < rawPoints) {
       throw new HttpsError(
         "failed-precondition",
@@ -2092,5 +2187,10 @@ export const redeemLoyaltyPoints = onCall(async (request) => {
     });
   });
 
-  return { code, pointsSpent: rawPoints, discountInr, remainingPoints };
+  return {
+    code: resolvedCode,
+    pointsSpent: resolvedPointsSpent,
+    discountInr: resolvedDiscountInr,
+    remainingPoints,
+  };
 });
